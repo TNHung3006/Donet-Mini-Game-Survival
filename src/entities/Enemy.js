@@ -1,0 +1,349 @@
+import { ENEMY_TYPES } from '../config/enemies.js';
+
+let enemyUidSeq = 1;
+
+export class Enemy {
+  constructor() {
+    this.active = false;
+    this._poolIndex = 0;
+    this._acquireOrder = 0;
+    this._gridStamp = 0;
+    this.uid = 0;
+    this.typeId = 'bat';
+    this.config = ENEMY_TYPES.bat;
+
+    this.x = 0;
+    this.y = 0;
+    this.radius = 14;
+    this.hp = 20;
+    this.maxHp = 20;
+    this.speed = 100;
+    this.damage = 10;
+    this.exp = 10;
+    this.flying = false;
+    this.tier = 'normal';
+
+    this.facingX = 1;
+    this.animTime = 0;
+    this.hitFlashTimer = 0;
+    this.knockVx = 0;
+    this.knockVy = 0;
+    this.slowFactor = 1;
+    this.slowTimer = 0;
+
+    // AI state machine
+    this.aiState = 'chase'; // chase | windup | dash | charge_ring
+    this.aiTimer = 0;
+    this.skillCooldown = 0;
+    this.dashDirX = 1;
+    this.dashDirY = 0;
+    this.dashRemaining = 0;
+    this.bossPatternToggle = 0;
+
+    this.telegraph = {
+      active: false,
+      kind: 'lane', // lane | ring
+      x1: 0,
+      y1: 0,
+      x2: 0,
+      y2: 0,
+      radius: 0,
+      progress: 0
+    };
+    this._moveScratch = { x: 0, y: 0 };
+  }
+
+  clear() {
+    this.uid = 0;
+    this.hitFlashTimer = 0;
+    this.slowFactor = 1;
+    this.slowTimer = 0;
+    this.knockVx = 0;
+    this.knockVy = 0;
+    this.aiState = 'chase';
+    this.aiTimer = 0;
+    this.skillCooldown = 0;
+    this.telegraph.active = false;
+  }
+
+  reset(typeId, x, y, hpScale = 1, dmgScale = 1) {
+    const cfg = ENEMY_TYPES[typeId] || ENEMY_TYPES.bat;
+    this.uid = enemyUidSeq++;
+    this.typeId = cfg.id;
+    this.config = cfg;
+    this.tier = cfg.tier;
+    this.flying = Boolean(cfg.flying);
+
+    this.x = x;
+    this.y = y;
+    this.radius = cfg.radius;
+    this.maxHp = Math.round(cfg.hp * hpScale);
+    this.hp = this.maxHp;
+    this.speed = cfg.speed;
+    this.damage = cfg.damage * dmgScale;
+    this.exp = cfg.exp;
+
+    this.facingX = 1;
+    this.animTime = Math.random() * 4;
+    this.hitFlashTimer = 0;
+    this.knockVx = 0;
+    this.knockVy = 0;
+    this.slowFactor = 1;
+    this.slowTimer = 0;
+
+    this.aiState = 'chase';
+    this.aiTimer = 0;
+    this.skillCooldown = cfg.behavior === 'charger' ? 0 : (cfg.behavior === 'ranged' ? 1.2 : 2.2);
+    this.dashRemaining = 0;
+    this.bossPatternToggle = 0;
+    this.telegraph.active = false;
+  }
+
+  applySlow(slowFraction, duration) {
+    const factor = Math.max(0.35, 1 - slowFraction);
+    if (factor < this.slowFactor || duration > this.slowTimer) {
+      this.slowFactor = Math.min(this.slowFactor, factor);
+      this.slowTimer = Math.max(this.slowTimer, duration);
+    }
+  }
+
+  takeDamage(amount, knockX = 0, knockY = 0) {
+    this.hp -= amount;
+    this.hitFlashTimer = 0.095;
+    const resist = this.tier === 'boss' ? 0.12 : (this.tier === 'miniboss' ? 0.3 : 1.0);
+    this.knockVx += knockX * resist;
+    this.knockVy += knockY * resist;
+    return this.hp <= 0;
+  }
+
+  _move(dx, dy, gameMap) {
+    if (this.flying || !gameMap) {
+      this.x = Math.max(24, Math.min(2376, this.x + dx));
+      this.y = Math.max(24, Math.min(2376, this.y + dy));
+      return true;
+    }
+    const prevX = this.x;
+    const prevY = this.y;
+    gameMap.resolveGroundMovement(this.x, this.y, dx, dy, this.radius, this._moveScratch);
+    this.x = this._moveScratch.x;
+    this.y = this._moveScratch.y;
+    return Math.hypot(this.x - prevX, this.y - prevY) > 0.1;
+  }
+
+  update(dt, player, gameMap, spawnEnemyProjectile) {
+    this.animTime += dt;
+    if (this.hitFlashTimer > 0) this.hitFlashTimer = Math.max(0, this.hitFlashTimer - dt);
+    if (this.slowTimer > 0) {
+      this.slowTimer = Math.max(0, this.slowTimer - dt);
+      if (this.slowTimer === 0) this.slowFactor = 1;
+    }
+    if (this.skillCooldown > 0) this.skillCooldown = Math.max(0, this.skillCooldown - dt);
+
+    // Apply decaying knockback (suppressed during windup/dash so enemy stays anchored to its telegraph lane)
+    if (this.aiState === 'windup' || this.aiState === 'dash') {
+      this.knockVx = 0;
+      this.knockVy = 0;
+    } else if (Math.abs(this.knockVx) > 2 || Math.abs(this.knockVy) > 2) {
+      this._move(this.knockVx * dt, this.knockVy * dt, gameMap);
+      const damp = Math.exp(-10 * dt);
+      this.knockVx *= damp;
+      this.knockVy *= damp;
+    }
+
+    const toX = player.x - this.x;
+    const toY = player.y - this.y;
+    const dist = Math.hypot(toX, toY) || 1;
+    const dirX = toX / dist;
+    const dirY = toY / dist;
+    if (Math.abs(dirX) > 0.05) this.facingX = dirX >= 0 ? 1 : -1;
+
+    const effSpeed = this.speed * this.slowFactor;
+    const behavior = this.config.behavior;
+
+    if (behavior === 'ranged') {
+      this._updateRanged(dt, dirX, dirY, dist, effSpeed, gameMap, spawnEnemyProjectile);
+    } else if (behavior === 'charger') {
+      this._updateCharger(dt, dirX, dirY, dist, effSpeed, gameMap);
+    } else if (behavior === 'boss') {
+      this._updateBoss(dt, dirX, dirY, dist, effSpeed, gameMap, spawnEnemyProjectile);
+    } else {
+      // chase or miniboss
+      this.telegraph.active = false;
+      this._chaseStep(dirX, dirY, effSpeed * dt, gameMap);
+    }
+  }
+
+  _chaseStep(dirX, dirY, step, gameMap) {
+    if (this.flying || !gameMap) {
+      this._move(dirX * step, dirY * step, null);
+      return;
+    }
+    const moved = this._move(dirX * step, dirY * step, gameMap);
+    if (!moved) {
+      // Slide around obstacle edge smoothly
+      this._move(-dirY * step * 0.85, dirX * step * 0.85, gameMap);
+    }
+  }
+
+  _updateRanged(dt, dirX, dirY, dist, effSpeed, gameMap, spawnEnemyProjectile) {
+    const pref = this.config.preferredRange;
+    if (dist > pref + 40) {
+      this._chaseStep(dirX, dirY, effSpeed * dt, gameMap);
+    } else if (dist < pref - 75) {
+      this._chaseStep(-dirX, -dirY, effSpeed * 0.75 * dt, gameMap);
+    }
+    if (this.skillCooldown <= 0 && dist < 480) {
+      this.skillCooldown = this.config.shootCooldown;
+      if (spawnEnemyProjectile) {
+        spawnEnemyProjectile({
+          x: this.x + dirX * (this.radius + 6),
+          y: this.y + dirY * (this.radius + 6),
+          vx: dirX * this.config.projectileSpeed,
+          vy: dirY * this.config.projectileSpeed,
+          damage: this.config.projectileDamage,
+          radius: 7,
+          owner: 'enemy',
+          kind: 'enemy_bolt',
+          color: '#fb7185'
+        });
+      }
+    }
+  }
+
+  _updateCharger(dt, dirX, dirY, dist, effSpeed, gameMap) {
+    if (this.aiState === 'chase') {
+      if (this.skillCooldown <= 0 && dist <= this.config.dashRange + 40) {
+        this.aiState = 'windup';
+        this.aiTimer = this.config.windupDuration;
+        this.dashDirX = dirX;
+        this.dashDirY = dirY;
+        const maxTravel = gameMap
+          ? gameMap.raycastGroundObstacle(this.x, this.y, dirX, dirY, this.config.dashRange, this.radius)
+          : this.config.dashRange;
+        this.dashRemaining = maxTravel;
+        this.telegraph.active = true;
+        this.telegraph.kind = 'lane';
+        this.telegraph.x1 = this.x;
+        this.telegraph.y1 = this.y;
+        this.telegraph.x2 = this.x + dirX * maxTravel;
+        this.telegraph.y2 = this.y + dirY * maxTravel;
+        this.telegraph.radius = this.radius * 1.1;
+        this.telegraph.progress = 0;
+      } else {
+        this.telegraph.active = false;
+        this._chaseStep(dirX, dirY, effSpeed * dt, gameMap);
+      }
+    } else if (this.aiState === 'windup') {
+      this.aiTimer -= dt;
+      this.telegraph.progress = Math.min(1, 1 - this.aiTimer / this.config.windupDuration);
+      if (this.aiTimer <= 0) {
+        this.aiState = 'dash';
+        this.telegraph.active = false;
+      }
+    } else if (this.aiState === 'dash') {
+      const step = Math.min(this.dashRemaining, this.config.dashSpeed * dt);
+      const nextX = this.x + this.dashDirX * step;
+      const nextY = this.y + this.dashDirY * step;
+      if (gameMap && gameMap.isBlockedGround(nextX, nextY, this.radius)) {
+        this.dashRemaining = 0;
+      } else {
+        this.x = nextX;
+        this.y = nextY;
+        this.dashRemaining -= step;
+      }
+      if (this.dashRemaining <= 1) {
+        this.aiState = 'chase';
+        this.skillCooldown = this.config.dashCooldown;
+      }
+    }
+  }
+
+  _updateBoss(dt, dirX, dirY, dist, effSpeed, gameMap, spawnEnemyProjectile) {
+    if (this.aiState === 'chase') {
+      this.telegraph.active = false;
+      this._chaseStep(dirX, dirY, effSpeed * dt, gameMap);
+      if (this.skillCooldown <= 0) {
+        this.bossPatternToggle = (this.bossPatternToggle + 1) % 2;
+        if (this.bossPatternToggle === 1) {
+          // Pattern A: Radial Bullet Ring
+          this.aiState = 'charge_ring';
+          this.aiTimer = this.config.ringChargeDuration;
+          this.telegraph.active = true;
+          this.telegraph.kind = 'ring';
+          this.telegraph.x1 = this.x;
+          this.telegraph.y1 = this.y;
+          this.telegraph.radius = this.radius + 54;
+          this.telegraph.progress = 0;
+        } else {
+          // Pattern B: Telegraphed Dash clamped to tall obstacles
+          this.aiState = 'windup';
+          this.aiTimer = this.config.dashWindupDuration;
+          this.dashDirX = dirX;
+          this.dashDirY = dirY;
+          const maxTravel = gameMap
+            ? gameMap.raycastTallObstacle(this.x, this.y, dirX, dirY, this.config.dashRange, this.radius)
+            : this.config.dashRange;
+          this.dashRemaining = maxTravel;
+          this.telegraph.active = true;
+          this.telegraph.kind = 'lane';
+          this.telegraph.x1 = this.x;
+          this.telegraph.y1 = this.y;
+          this.telegraph.x2 = this.x + dirX * maxTravel;
+          this.telegraph.y2 = this.y + dirY * maxTravel;
+          this.telegraph.radius = this.radius * 1.15;
+          this.telegraph.progress = 0;
+        }
+      }
+    } else if (this.aiState === 'charge_ring') {
+      this.aiTimer -= dt;
+      this.telegraph.x1 = this.x;
+      this.telegraph.y1 = this.y;
+      this.telegraph.progress = Math.min(1, 1 - this.aiTimer / this.config.ringChargeDuration);
+      if (this.aiTimer <= 0) {
+        this.telegraph.active = false;
+        this.aiState = 'chase';
+        this.skillCooldown = this.config.skillCooldown;
+        const count = this.config.ringCount;
+        const angleOffset = this.animTime * 0.7;
+        for (let i = 0; i < count; i++) {
+          const a = angleOffset + (i / count) * Math.PI * 2;
+          if (spawnEnemyProjectile) {
+            spawnEnemyProjectile({
+              x: this.x + Math.cos(a) * (this.radius + 8),
+              y: this.y + Math.sin(a) * (this.radius + 8),
+              vx: Math.cos(a) * this.config.ringProjectileSpeed,
+              vy: Math.sin(a) * this.config.ringProjectileSpeed,
+              damage: this.config.ringProjectileDamage,
+              radius: 8,
+              owner: 'enemy',
+              kind: 'enemy_bolt',
+              color: '#f472b6'
+            });
+          }
+        }
+      }
+    } else if (this.aiState === 'windup') {
+      this.aiTimer -= dt;
+      this.telegraph.progress = Math.min(1, 1 - this.aiTimer / this.config.dashWindupDuration);
+      if (this.aiTimer <= 0) {
+        this.aiState = 'dash';
+        this.telegraph.active = false;
+      }
+    } else if (this.aiState === 'dash') {
+      const step = Math.min(this.dashRemaining, this.config.dashSpeed * dt);
+      const nextX = this.x + this.dashDirX * step;
+      const nextY = this.y + this.dashDirY * step;
+      if (gameMap && gameMap.isBlockedGround(nextX, nextY, this.radius)) {
+        this.dashRemaining = 0;
+      } else {
+        this.x = nextX;
+        this.y = nextY;
+        this.dashRemaining -= step;
+      }
+      if (this.dashRemaining <= 1) {
+        this.aiState = 'chase';
+        this.skillCooldown = this.config.skillCooldown;
+      }
+    }
+  }
+}

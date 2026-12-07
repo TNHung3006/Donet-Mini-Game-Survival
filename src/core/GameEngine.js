@@ -1,0 +1,433 @@
+import { ObjectPool } from './ObjectPool.js';
+import { SpatialGrid } from './SpatialGrid.js';
+import { InputManager } from './InputManager.js';
+import { WORLD_SIZE, pickRandomMapId } from '../config/maps.js';
+import { GameMap } from '../world/GameMap.js';
+import { Camera } from '../world/Camera.js';
+import { Player } from '../entities/Player.js';
+import { Enemy } from '../entities/Enemy.js';
+import { Projectile } from '../entities/Projectile.js';
+import { ExperienceGem } from '../entities/ExperienceGem.js';
+import { Particle, FloatingText } from '../entities/Particle.js';
+import { CombatSystem } from '../systems/CombatSystem.js';
+import { SkillSystem } from '../systems/SkillSystem.js';
+import { WaveDirector } from '../systems/WaveDirector.js';
+import { PowerUpSystem } from '../systems/PowerUpSystem.js';
+import { SpriteBaker } from '../rendering/SpriteBaker.js';
+import { VfxRenderer } from '../rendering/VfxRenderer.js';
+import { Renderer } from '../rendering/Renderer.js';
+
+const BEST_RECORD_KEY = 'mini_survivors_best_v1';
+
+export class GameEngine {
+  constructor(canvas, uiManager, soundManager) {
+    this.canvas = canvas;
+    this.ui = uiManager;
+    this.audio = soundManager;
+
+    this.state = 'CharacterSelect';
+    this.selectedClassId = 'gunner';
+    this.lastMapId = null;
+    this.mapRevealTimer = 0;
+    this.time = 0;
+    this.pendingLevelUps = 0;
+    this.currentLevelOptions = [];
+    this.stats = { kills: 0, damageDealt: 0 };
+
+    this.input = new InputManager();
+    this.grid = new SpatialGrid(WORLD_SIZE, WORLD_SIZE, 96);
+    this.enemies = new ObjectPool(250, () => new Enemy(), (e) => e.clear());
+    this.projectiles = new ObjectPool(400, () => new Projectile(), (p) => p.clear());
+    this.gems = new ObjectPool(300, () => new ExperienceGem(), (g) => g.clear());
+    this.particles = new ObjectPool(500, () => new Particle(), (p) => p.clear());
+    this.damageTexts = new ObjectPool(120, () => new FloatingText(), (t) => t.clear());
+
+    this.spriteBaker = new SpriteBaker();
+    this.vfx = new VfxRenderer();
+    this.renderer = new Renderer(canvas, this.spriteBaker, this.vfx);
+    this.camera = new Camera(canvas.width || 1000, canvas.height || 700, WORLD_SIZE, WORLD_SIZE);
+
+    this.gameMap = null;
+    this.player = null;
+    this.combat = null;
+    this.skills = null;
+    this.waveDirector = null;
+    this.powerUps = new PowerUpSystem();
+
+    this._moveVec = { x: 0, y: 0 };
+    this._rafId = 0;
+    this._lastTimestamp = 0;
+    this._running = false;
+    this._handleVisibility = () => {
+      if (document.hidden && this.state === 'Playing') {
+        this.togglePause();
+      }
+    };
+  }
+
+  init() {
+    this.spriteBaker.bakeAll();
+    this.input.attach(window);
+    document.addEventListener('visibilitychange', this._handleVisibility);
+    // Prepare background preview scene
+    this.gameMap = new GameMap('moonlit_forest', 101);
+    this.gameMap.bakeChunks();
+    this.player = new Player('gunner', WORLD_SIZE * 0.5, WORLD_SIZE * 0.5);
+    this.camera.snapTo(this.player.x, this.player.y);
+    this._setState('CharacterSelect');
+  }
+
+  resize(width, height, dpr = window.devicePixelRatio || 1) {
+    const cappedDpr = this.camera.resize(width, height, dpr);
+    this.canvas.width = Math.round(this.camera.width * cappedDpr);
+    this.canvas.height = Math.round(this.camera.height * cappedDpr);
+    this.canvas.style.width = `${this.camera.width}px`;
+    this.canvas.style.height = `${this.camera.height}px`;
+  }
+
+  startLoop() {
+    if (this._running) return;
+    this._running = true;
+    this._lastTimestamp = performance.now();
+    const tick = (now) => {
+      if (!this._running) return;
+      const dt = (now - this._lastTimestamp) / 1000;
+      this._lastTimestamp = now;
+      this.step(dt);
+      this.render();
+      this._rafId = requestAnimationFrame(tick);
+    };
+    this._rafId = requestAnimationFrame(tick);
+  }
+
+  stopLoop() {
+    this._running = false;
+    if (this._rafId) {
+      cancelAnimationFrame(this._rafId);
+      this._rafId = 0;
+    }
+  }
+
+  destroy() {
+    this.stopLoop();
+    this.input.detach();
+    document.removeEventListener('visibilitychange', this._handleVisibility);
+  }
+
+  _setState(nextState, payload = null) {
+    this.state = nextState;
+    this.input.clearPressed();
+    if (this.ui && this.ui.setState) {
+      this.ui.setState(nextState, payload);
+    }
+  }
+
+  startRun(classId = this.selectedClassId) {
+    this.audio.unlock();
+    this.selectedClassId = classId;
+    if (this.ui && this.ui.setSelectedClass) {
+      this.ui.setSelectedClass(classId);
+    }
+
+    // Reset all pools & transient VFX cleanly
+    this.enemies.clear();
+    this.projectiles.clear();
+    this.gems.clear();
+    this.particles.clear();
+    this.damageTexts.clear();
+    this.grid.clear();
+    this.vfx.clear();
+    this.input.clearPressed();
+
+    this.pendingLevelUps = 0;
+    this.currentLevelOptions = [];
+    this.stats = { kills: 0, damageDealt: 0 };
+
+    // Roll a random map (never repeating immediately previous map)
+    const rolledMapId = pickRandomMapId(this.lastMapId);
+    this.lastMapId = rolledMapId;
+    this.gameMap = new GameMap(rolledMapId, (Date.now() ^ Math.floor(Math.random() * 1e9)) >>> 0);
+    this.gameMap.bakeChunks();
+
+    this.player = new Player(classId, WORLD_SIZE * 0.5, WORLD_SIZE * 0.5);
+    this.camera.snapTo(this.player.x, this.player.y);
+
+    const ctx = {
+      gameMap: this.gameMap,
+      player: this.player,
+      grid: this.grid,
+      enemies: this.enemies,
+      projectiles: this.projectiles,
+      gems: this.gems,
+      particles: this.particles,
+      damageTexts: this.damageTexts,
+      vfx: this.vfx,
+      audio: this.audio,
+      camera: this.camera,
+      stats: this.stats,
+      onLevelUpQueued: (count) => this._queueLevelUps(count),
+      onBossSpawned: (boss, isFinal) => {
+        this.audio.play('boss');
+        this.camera.addShake(isFinal ? 10 : 7, 0.32);
+        if (this.ui && this.ui.showBossNotice) {
+          this.ui.showBossNotice(
+            isFinal
+              ? `CẢNH BÁO BOSS CUỐI: ${boss.config.name.toUpperCase()}!`
+              : `MINI-BOSS XUẤT HIỆN: ${boss.config.name.toUpperCase()}!`
+          );
+        }
+      }
+    };
+
+    this.combat = new CombatSystem(ctx);
+    this.skills = new SkillSystem(ctx, this.combat);
+    this.waveDirector = new WaveDirector(ctx);
+
+    this.mapRevealTimer = 1.5;
+    this._setState('MapReveal', this.gameMap.config);
+    if (this.ui && this.ui.showMapReveal) {
+      this.ui.showMapReveal(this.gameMap.config);
+    }
+    this._syncHud();
+  }
+
+  grantPlayerExp(amount) {
+    if (!this.player) return;
+    const levels = this.player.gainExp(amount);
+    if (levels > 0) {
+      this._queueLevelUps(levels);
+    }
+  }
+
+  _queueLevelUps(count) {
+    this.pendingLevelUps += count;
+    if (this.state === 'Playing' && this.pendingLevelUps > 0) {
+      this._openNextLevelUp();
+    }
+  }
+
+  _openNextLevelUp() {
+    if (this.pendingLevelUps <= 0) {
+      this._setState('Playing');
+      return;
+    }
+    this.pendingLevelUps--;
+    this.currentLevelOptions = this.powerUps.rollOptions(this.player, 3);
+    this.audio.play('levelup');
+    this._setState('LevelUp', this.currentLevelOptions);
+    if (this.ui && this.ui.showLevelUp) {
+      this.ui.showLevelUp(this.currentLevelOptions, this.player.level);
+    }
+  }
+
+  selectUpgrade(index) {
+    if (this.state !== 'LevelUp') return;
+    const card = this.currentLevelOptions[index];
+    if (!card) return;
+    this.powerUps.applyOption(this.player, card);
+    this.currentLevelOptions = [];
+    this.audio.play('gem');
+    if (this.pendingLevelUps > 0) {
+      this._openNextLevelUp();
+    } else {
+      this._setState('Playing');
+    }
+    this._syncHud();
+  }
+
+  togglePause() {
+    if (this.state === 'Playing') {
+      this._setState('Paused');
+    } else if (this.state === 'Paused') {
+      this._setState('Playing');
+    }
+  }
+
+  returnToCharacterSelect() {
+    this.enemies.clear();
+    this.projectiles.clear();
+    this.gems.clear();
+    this.particles.clear();
+    this.damageTexts.clear();
+    this.vfx.clear();
+    this._setState('CharacterSelect');
+  }
+
+  _finishRun(victory) {
+    this.audio.play(victory ? 'victory' : 'gameover');
+    const summary = {
+      victory,
+      className: this.player.config.name,
+      classId: this.player.classId,
+      mapName: this.gameMap.config.name,
+      timeSurvived: Math.round(this.waveDirector.elapsed),
+      level: this.player.level,
+      kills: this.stats.kills,
+      damageDealt: Math.round(this.stats.damageDealt),
+      bestRecord: this._saveBestRecord(victory, Math.round(this.waveDirector.elapsed), this.stats.kills)
+    };
+    this._setState(victory ? 'Victory' : 'GameOver', summary);
+    if (this.ui && this.ui.showEndSummary) {
+      this.ui.showEndSummary(summary);
+    }
+  }
+
+  _saveBestRecord(victory, seconds, kills) {
+    let best = { victories: 0, bestSeconds: 0, bestKills: 0 };
+    try {
+      const raw = localStorage.getItem(BEST_RECORD_KEY);
+      if (raw) best = { ...best, ...JSON.parse(raw) };
+      if (victory) best.victories++;
+      if (seconds > best.bestSeconds) best.bestSeconds = seconds;
+      if (kills > best.bestKills) best.bestKills = kills;
+      localStorage.setItem(BEST_RECORD_KEY, JSON.stringify(best));
+    } catch {
+      // Ignore storage failures in restricted contexts
+    }
+    return best;
+  }
+
+  _handleShortcuts() {
+    if (this.input.consumeKeyPress('KeyM')) {
+      this.audio.toggleMute();
+      this._syncHud();
+    }
+
+    if (this.state === 'Playing' || this.state === 'Paused') {
+      if (this.input.consumeKeyPress('KeyP') || this.input.consumeKeyPress('Escape')) {
+        this.togglePause();
+      }
+    } else if (this.state === 'LevelUp') {
+      if (this.input.consumeKeyPress('Digit1')) this.selectUpgrade(0);
+      else if (this.input.consumeKeyPress('Digit2')) this.selectUpgrade(1);
+      else if (this.input.consumeKeyPress('Digit3')) this.selectUpgrade(2);
+    } else if (this.state === 'CharacterSelect') {
+      if (this.input.consumeKeyPress('Digit1')) this.startRun('gunner');
+      else if (this.input.consumeKeyPress('Digit2')) this.startRun('warrior');
+      else if (this.input.consumeKeyPress('Digit3')) this.startRun('mage');
+      else if (this.input.consumeKeyPress('Digit4')) this.startRun('crossbowman');
+    }
+  }
+
+  step(rawDt) {
+    const dt = Math.max(0, Math.min(0.05, Number.isFinite(rawDt) ? rawDt : 0));
+    this.time += dt;
+    this._handleShortcuts();
+
+    if (this.state === 'MapReveal') {
+      this.mapRevealTimer -= dt;
+      this.input.getMoveVector(this._moveVec);
+      this.player.update(dt, this._moveVec.x, this._moveVec.y, this.gameMap);
+      this.camera.follow(this.player.x, this.player.y, dt);
+      if (this.mapRevealTimer <= 0) {
+        this._setState('Playing');
+      }
+      this._syncHud();
+      return;
+    }
+
+    if (this.state !== 'Playing') {
+      this.input.clearPressed();
+      return;
+    }
+
+    // Movement & Space active skill
+    this.input.getMoveVector(this._moveVec);
+    this.player.update(dt, this._moveVec.x, this._moveVec.y, this.gameMap);
+
+    if (this.input.consumeKeyPress('Space') && this.player.canCastActive()) {
+      const nearest = this.grid.queryNearest(this.player.x, this.player.y, 520, (e) => e.active);
+      this.player.triggerActiveSkill(this.gameMap, nearest, {
+        spawnProjectile: (opts) => this.combat.spawnProjectile(opts),
+        onWhirlwind: (x, y, r, dmg) => this.combat.triggerWhirlwind(x, y, r, dmg),
+        onBlinkNova: (ox, oy, nx, ny, r, dmg, slow, dur) =>
+          this.combat.triggerBlinkNova(ox, oy, nx, ny, r, dmg, slow, dur),
+        onArrowRain: (x, y, r, dur, dmg) => {
+          this.skills.addArrowRain(x, y, r, dur, dmg);
+          this.audio.play('active');
+        },
+        onVfx: () => {
+          if (this.player.classId === 'gunner') {
+            this.camera.addShake(4, 0.14);
+            this.audio.play('active');
+          }
+        }
+      });
+    }
+
+    // Discard any unconsumed one-shot key presses from this frame
+    this.input.clearPressed();
+
+    // Core simulation systems — short-circuit Victory before taking further damage
+    const waveStatus = this.waveDirector.update(dt);
+    if (waveStatus === 'victory') {
+      this._finishRun(true);
+      this._syncHud();
+      return;
+    }
+
+    this.combat.update(dt);
+    this.skills.update(dt);
+    this.vfx.update(dt);
+    this.camera.follow(this.player.x, this.player.y, dt);
+
+    if (this.player.hp <= 0) {
+      this._finishRun(false);
+    }
+
+    this._syncHud();
+  }
+
+  _syncHud() {
+    if (!this.ui || !this.ui.updateHud || !this.player || !this.waveDirector) return;
+    const boss = this.waveDirector.finalBossRef && this.waveDirector.finalBossRef.active
+      ? this.waveDirector.finalBossRef
+      : null;
+    this.ui.updateHud({
+      hp: this.player.hp,
+      maxHp: this.player.maxHp,
+      exp: this.player.exp,
+      nextLevelExp: this.player.nextLevelExp,
+      level: this.player.level,
+      remaining: this.waveDirector.remaining,
+      kills: this.stats.kills,
+      className: this.player.config.name,
+      mapName: this.gameMap ? this.gameMap.config.name : '',
+      activeSkillName: this.player.config.activeSkill.name,
+      activeCooldown: this.player.activeCooldown,
+      activeMaxCooldown: this.player.activeMaxCooldown,
+      secondarySkills: this.player.secondarySkills,
+      muted: this.audio.muted,
+      boss: boss ? { name: boss.config.name, hp: boss.hp, maxHp: boss.maxHp } : null
+    });
+  }
+
+  render() {
+    if (!this.gameMap || !this.player) return;
+    this.renderer.render({
+      gameMap: this.gameMap,
+      camera: this.camera,
+      player: this.player,
+      enemies: this.enemies,
+      projectiles: this.projectiles,
+      gems: this.gems,
+      particles: this.particles,
+      damageTexts: this.damageTexts,
+      skillRenderState: this.skills ? this.skills.getRenderState() : null,
+      time: this.time
+    });
+  }
+
+  getSnapshot() {
+    return {
+      state: this.state,
+      mapId: this.gameMap ? this.gameMap.id : null,
+      level: this.player ? this.player.level : 0,
+      hp: this.player ? this.player.hp : 0,
+      enemies: this.enemies.activeCount,
+      projectiles: this.projectiles.activeCount,
+      gems: this.gems.activeCount,
+      particles: this.particles.activeCount
+    };
+  }
+}

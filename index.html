@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Mini-Survivors — Sống Sót Đêm Trăng Tròn</title>
+  <link rel="stylesheet" href="./styles/main.css">
+</head>
+<body>
+  <canvas id="game-canvas"></canvas>
+
+  <!-- HUD trong trận -->
+  <div id="hud" class="hud hidden">
+    <div class="hud-top-left">
+      <div class="hud-identity">
+        <span id="hud-level" class="level-pill">LV.1</span>
+        <span id="hud-class" class="class-pill">Xạ Thủ</span>
+        <span id="hud-map" class="map-pill">Bản đồ: Rừng Trăng Tròn</span>
+      </div>
+      <div class="bar-wrap hp-wrap">
+        <div id="hp-fill" class="bar-fill hp-fill" style="width:100%"></div>
+        <span id="hp-text" class="bar-label">110 / 110</span>
+      </div>
+      <div class="bar-wrap exp-wrap">
+        <div id="exp-fill" class="bar-fill exp-fill" style="width:0%"></div>
+        <span id="exp-text" class="bar-label">EXP 0 / 60</span>
+      </div>
+    </div>
+
+    <div class="hud-top-center">
+      <div class="timer-box">
+        <span id="hud-timer" class="timer-value">03:00</span>
+        <span id="hud-kills" class="kills-value">Hạ: 0</span>
+      </div>
+      <div id="boss-bar-wrap" class="boss-bar-wrap hidden">
+        <div id="boss-name" class="boss-name">Chúa Tể Trăng Đỏ</div>
+        <div class="bar-wrap boss-hp-wrap">
+          <div id="boss-fill" class="bar-fill boss-fill" style="width:100%"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="hud-top-right">
+      <button id="btn-mute" type="button" class="hud-btn">🔊 Âm thanh</button>
+      <button id="btn-pause" type="button" class="hud-btn">⏸ Tạm dừng</button>
+    </div>
+
+    <div class="hud-bottom">
+      <div class="active-skill-hud">
+        <div class="active-skill-meta">
+          <span id="active-skill-name">Lăn Né Xả Đạn</span>
+          <span id="active-skill-status" class="ready">SẴN SÀNG [SPACE]</span>
+        </div>
+        <div class="bar-wrap active-cd-wrap">
+          <div id="active-skill-fill" class="bar-fill active-cd-fill" style="width:100%"></div>
+        </div>
+      </div>
+      <div id="skill-slots" class="skill-slots"></div>
+    </div>
+  </div>
+
+  <!-- Banner thông báo bản đồ ngẫu nhiên -->
+  <div id="map-reveal-banner" class="map-reveal-banner hidden">
+    <div class="banner-tag">BẢN ĐỒ NGẪU NHIÊN</div>
+    <h2 id="map-reveal-name">RỪNG TRĂNG TRÒN</h2>
+    <p id="map-reveal-sub">Khu rừng đêm ẩm ướt phủ rêu và ánh đom đóm</p>
+  </div>
+
+  <!-- Thông báo Boss -->
+  <div id="boss-notice" class="boss-notice hidden"></div>
+
+  <!-- Màn hình Chọn Nhân Vật -->
+  <div id="screen-char-select" class="overlay">
+    <div class="panel select-panel">
+      <div class="hero-header">
+        <div class="badge-random">🎲 Bản đồ: Quay ngẫu nhiên 1 trong 3 địa hình mỗi trận</div>
+        <h1>MINI-SURVIVORS</h1>
+        <p class="subtitle">Chọn chiến binh của bạn để bước vào đêm sinh tồn 3 phút</p>
+      </div>
+      <div id="char-grid" class="char-grid"></div>
+      <div class="select-footer">
+        <div class="controls-hint">
+          <span><b>WASD / Mũi tên</b>: Di chuyển</span>
+          <span><b>Space</b>: Chiêu chủ động</span>
+          <span><b>P / Esc</b>: Tạm dừng</span>
+          <span><b>M</b>: Âm thanh</span>
+        </div>
+        <button id="btn-start-game" type="button" class="primary-btn">BẮT ĐẦU TRẬN ĐẤU</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal Lên Cấp -->
+  <div id="screen-level-up" class="overlay hidden">
+    <div class="panel level-panel">
+      <h2 id="level-up-title">LÊN CẤP! CHỌN 1 NÂNG CẤP</h2>
+      <div id="level-up-cards" class="upgrade-grid"></div>
+      <p class="modal-hint">Nhấn phím <b>1</b>, <b>2</b>, <b>3</b> hoặc bấm trực tiếp vào thẻ</p>
+    </div>
+  </div>
+
+  <!-- Modal Tạm Dừng -->
+  <div id="screen-pause" class="overlay hidden">
+    <div class="panel small-panel">
+      <h2>TẠM DỪNG</h2>
+      <p class="subtitle">Nhấn <b>P</b> hoặc <b>Esc</b> để quay lại chiến đấu</p>
+      <div class="btn-stack">
+        <button id="btn-resume" type="button" class="primary-btn">Tiếp tục</button>
+        <button id="btn-restart-pause" type="button" class="secondary-btn">Chơi lại (Random Map mới)</button>
+        <button id="btn-char-pause" type="button" class="ghost-btn">Đổi nhân vật</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal Thắng / Thua -->
+  <div id="screen-end" class="overlay hidden">
+    <div class="panel end-panel">
+      <h2 id="end-title">CHIẾN THẮNG!</h2>
+      <p id="end-subtitle" class="subtitle"></p>
+      <div id="end-stats" class="end-stats"></div>
+      <div class="btn-row">
+        <button id="btn-play-again" type="button" class="primary-btn">Chơi lại (Map ngẫu nhiên)</button>
+        <button id="btn-back-select" type="button" class="secondary-btn">Chọn nhân vật khác</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>

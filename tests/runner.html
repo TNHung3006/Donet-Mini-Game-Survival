@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <title>Mini-Survivors Test Runner</title>
+</head>
+<body>
+  <pre id="status">Running...</pre>
+  <script type="module">
+    import { runAllTests } from './harness.js';
+
+    const SUITES = {
+      smoke: ['./smoke.test.js'],
+      core: ['./core.test.js'],
+      config: ['./config.test.js'],
+      world: ['./world.test.js'],
+      entities: ['./entities.test.js'],
+      systems: ['./systems.test.js'],
+      rendering_audio: ['./rendering_audio.test.js'],
+      integration: ['./integration.test.js'],
+      perf: ['./perf.test.js'],
+      all: [
+        './smoke.test.js',
+        './core.test.js',
+        './config.test.js',
+        './world.test.js',
+        './entities.test.js',
+        './systems.test.js',
+        './rendering_audio.test.js',
+        './integration.test.js',
+        './perf.test.js'
+      ]
+    };
+
+    const params = new URLSearchParams(window.location.search);
+    const suiteName = params.get('suite') || 'all';
+    const files = SUITES[suiteName];
+
+    // Keep headless virtual-time alive while async module imports finish
+    let keepAlive = true;
+    const pulse = () => { if (keepAlive) setTimeout(pulse, 50); };
+    pulse();
+
+    let report;
+    try {
+      if (!files) {
+        throw new Error(`Unknown test suite: ${suiteName}`);
+      }
+      await Promise.all(files.map((file) => import(file)));
+      report = await runAllTests();
+    } catch (err) {
+      report = {
+        passed: 0,
+        failed: 1,
+        total: 1,
+        failures: [{ name: `load:${suiteName}`, error: err instanceof Error ? (err.stack || err.message) : String(err) }],
+        passedNames: []
+      };
+    }
+
+    keepAlive = false;
+    const script = document.createElement('script');
+    script.id = 'test-result';
+    script.type = 'application/json';
+    script.textContent = JSON.stringify(report);
+    document.body.appendChild(script);
+    document.getElementById('status').textContent = `DONE: ${report.passed}/${report.total}`;
+    document.body.dataset.testsDone = 'true';
+  </script>
+</body>
+</html>

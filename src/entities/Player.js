@@ -1,0 +1,241 @@
+import { getCharacterConfig } from '../config/characters.js';
+import { MAX_ARMOR } from '../config/skills.js';
+
+export class Player {
+  constructor(classId = 'gunner', startX = 1200, startY = 1200) {
+    this.config = getCharacterConfig(classId);
+    this.classId = this.config.id;
+    this.x = startX;
+    this.y = startY;
+    this.radius = 18;
+
+    this.maxHp = this.config.maxHp;
+    this.hp = this.maxHp;
+    this.speed = this.config.speed;
+    this.armor = this.config.armor;
+    this.pickupRadius = this.config.pickupRadius;
+
+    this.damageMult = 1.0;
+    this.cooldownMult = 1.0;
+    this.bonusProjectiles = 0;
+    this.meleeRangeBonus = 0;
+    this.meleeArcBonus = 0;
+
+    this.level = 1;
+    this.exp = 0;
+    this.nextLevelExp = 60;
+
+    this.facingX = 1;
+    this.facingY = 0;
+    this.isMoving = false;
+    this.animTime = 0;
+    this.attackTimer = 0;
+    this.attackAnimTimer = 0;
+    this.invulnTimer = 0;
+    this.hurtFlashTimer = 0;
+
+    this.activeMaxCooldown = this.config.activeSkill.cooldown;
+    this.activeCooldown = 0;
+    this.dashTimer = 0;
+    this.dashDirX = 1;
+    this.dashDirY = 0;
+    this.dashSpeed = 0;
+    this.tempShieldTimer = 0;
+    this.speedBoostTimer = 0;
+    this.speedBoostMult = 1;
+
+    this.secondarySkills = new Map();
+    this.upgradeCounts = new Map();
+    this._moveScratch = { x: 0, y: 0 };
+  }
+
+  get effectiveAttackCooldown() {
+    return Math.max(0.14, this.config.weapon.cooldown * this.cooldownMult);
+  }
+
+  get effectiveDamage() {
+    return this.config.weapon.damage * this.damageMult;
+  }
+
+  get effectiveArmor() {
+    const bonus = this.tempShieldTimer > 0 ? 0.3 : 0;
+    return Math.min(0.85, Math.min(MAX_ARMOR, this.armor) + bonus);
+  }
+
+  update(dt, moveX, moveY, gameMap) {
+    this.animTime += dt;
+    if (this.invulnTimer > 0) this.invulnTimer = Math.max(0, this.invulnTimer - dt);
+    if (this.hurtFlashTimer > 0) this.hurtFlashTimer = Math.max(0, this.hurtFlashTimer - dt);
+    if (this.attackAnimTimer > 0) this.attackAnimTimer = Math.max(0, this.attackAnimTimer - dt);
+    if (this.activeCooldown > 0) this.activeCooldown = Math.max(0, this.activeCooldown - dt);
+    if (this.tempShieldTimer > 0) this.tempShieldTimer = Math.max(0, this.tempShieldTimer - dt);
+    if (this.speedBoostTimer > 0) {
+      this.speedBoostTimer = Math.max(0, this.speedBoostTimer - dt);
+      if (this.speedBoostTimer === 0) this.speedBoostMult = 1;
+    }
+
+    let dx = 0;
+    let dy = 0;
+    if (this.dashTimer > 0) {
+      this.dashTimer = Math.max(0, this.dashTimer - dt);
+      dx = this.dashDirX * this.dashSpeed * dt;
+      dy = this.dashDirY * this.dashSpeed * dt;
+      this.isMoving = true;
+    } else if (moveX !== 0 || moveY !== 0) {
+      const spd = this.speed * this.speedBoostMult;
+      dx = moveX * spd * dt;
+      dy = moveY * spd * dt;
+      this.facingX = moveX;
+      this.facingY = moveY;
+      this.isMoving = true;
+    } else {
+      this.isMoving = false;
+    }
+
+    if (dx !== 0 || dy !== 0) {
+      if (gameMap) {
+        gameMap.resolveGroundMovement(this.x, this.y, dx, dy, this.radius, this._moveScratch);
+        this.x = this._moveScratch.x;
+        this.y = this._moveScratch.y;
+      } else {
+        this.x += dx;
+        this.y += dy;
+      }
+    }
+  }
+
+  takeDamage(rawDamage) {
+    if (this.invulnTimer > 0 || this.hp <= 0) return 0;
+    const actual = Math.max(1, rawDamage * (1 - this.effectiveArmor));
+    this.hp = Math.max(0, this.hp - actual);
+    this.invulnTimer = 0.42;
+    this.hurtFlashTimer = 0.14;
+    return actual;
+  }
+
+  heal(amount) {
+    if (this.hp <= 0) return;
+    this.hp = Math.min(this.maxHp, this.hp + amount);
+  }
+
+  gainExp(amount) {
+    this.exp += amount;
+    let levelsGained = 0;
+    while (this.exp >= this.nextLevelExp) {
+      this.exp -= this.nextLevelExp;
+      this.level++;
+      levelsGained++;
+      this.nextLevelExp = Math.round(60 + (this.level - 1) * 38 + Math.pow(this.level - 1, 1.35) * 8);
+    }
+    return levelsGained;
+  }
+
+  canCastActive() {
+    return this.activeCooldown <= 0;
+  }
+
+  triggerActiveSkill(gameMap, nearestEnemy, callbacks = {}) {
+    if (!this.canCastActive()) return false;
+    const skill = this.config.activeSkill;
+    this.activeCooldown = skill.cooldown;
+    this.attackAnimTimer = 0.28;
+
+    let aimX = this.facingX;
+    let aimY = this.facingY;
+    if (aimX === 0 && aimY === 0) aimX = 1;
+    const aimLen = Math.hypot(aimX, aimY) || 1;
+    aimX /= aimLen;
+    aimY /= aimLen;
+
+    if (this.classId === 'gunner') {
+      this.dashDirX = aimX;
+      this.dashDirY = aimY;
+      this.dashSpeed = skill.dashSpeed;
+      this.dashTimer = skill.dashDuration;
+      this.invulnTimer = Math.max(this.invulnTimer, skill.dashDuration + 0.12);
+
+      let fireX = aimX;
+      let fireY = aimY;
+      if (nearestEnemy) {
+        const dx = nearestEnemy.x - this.x;
+        const dy = nearestEnemy.y - this.y;
+        const len = Math.hypot(dx, dy);
+        if (len > 1) { fireX = dx / len; fireY = dy / len; }
+      }
+      const baseAngle = Math.atan2(fireY, fireX);
+      const count = skill.burstCount;
+      const spread = 0.95;
+      for (let i = 0; i < count; i++) {
+        const angle = baseAngle + ((i / (count - 1)) - 0.5) * spread;
+        if (callbacks.spawnProjectile) {
+          callbacks.spawnProjectile({
+            x: this.x + Math.cos(angle) * 16,
+            y: this.y + Math.sin(angle) * 16,
+            vx: Math.cos(angle) * (this.config.weapon.projectileSpeed * 1.12),
+            vy: Math.sin(angle) * (this.config.weapon.projectileSpeed * 1.12),
+            damage: this.effectiveDamage * skill.burstDamageMult,
+            radius: 6,
+            pierce: 1,
+            owner: 'player',
+            kind: 'bullet',
+            color: '#38bdf8'
+          });
+        }
+      }
+    } else if (this.classId === 'warrior') {
+      this.dashDirX = aimX;
+      this.dashDirY = aimY;
+      this.dashSpeed = skill.dashSpeed;
+      this.dashTimer = skill.dashDuration;
+      this.tempShieldTimer = skill.shieldDuration;
+      if (callbacks.onWhirlwind) {
+        callbacks.onWhirlwind(this.x, this.y, skill.whirlRadius + this.meleeRangeBonus * 0.6, this.effectiveDamage * skill.whirlDamageMult);
+      }
+    } else if (this.classId === 'mage') {
+      const originX = this.x;
+      const originY = this.y;
+      const desiredX = originX + aimX * skill.blinkDistance;
+      const desiredY = originY + aimY * skill.blinkDistance;
+      if (gameMap) {
+        gameMap.findNearestOpenGround(originX, originY, desiredX, desiredY, this.radius, this._moveScratch);
+        this.x = this._moveScratch.x;
+        this.y = this._moveScratch.y;
+      } else {
+        this.x = desiredX;
+        this.y = desiredY;
+      }
+      this.invulnTimer = Math.max(this.invulnTimer, 0.25);
+      if (callbacks.onBlinkNova) {
+        callbacks.onBlinkNova(
+          originX,
+          originY,
+          this.x,
+          this.y,
+          skill.novaRadius,
+          this.effectiveDamage * skill.novaDamageMult,
+          skill.slowFactor,
+          skill.slowDuration
+        );
+      }
+    } else if (this.classId === 'crossbowman') {
+      this.speedBoostTimer = skill.speedBoostDuration;
+      this.speedBoostMult = skill.speedBoostMult;
+      const targetX = nearestEnemy ? nearestEnemy.x : this.x + aimX * 220;
+      const targetY = nearestEnemy ? nearestEnemy.y : this.y + aimY * 220;
+      if (callbacks.onArrowRain) {
+        callbacks.onArrowRain(
+          targetX,
+          targetY,
+          skill.rainRadius,
+          skill.rainDuration,
+          skill.rainDamagePerTick * this.damageMult
+        );
+      }
+    }
+
+    if (callbacks.onVfx) {
+      callbacks.onVfx({ kind: 'active_cast', classId: this.classId, x: this.x, y: this.y });
+    }
+    return true;
+  }
+}
