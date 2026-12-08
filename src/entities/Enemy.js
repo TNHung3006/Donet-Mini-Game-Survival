@@ -30,6 +30,7 @@ export class Enemy {
     this.knockVy = 0;
     this.slowFactor = 1;
     this.slowTimer = 0;
+    this.rootTimer = 0;
 
     // AI state machine
     this.aiState = 'chase'; // chase | windup | dash | charge_ring
@@ -58,6 +59,7 @@ export class Enemy {
     this.hitFlashTimer = 0;
     this.slowFactor = 1;
     this.slowTimer = 0;
+    this.rootTimer = 0;
     this.knockVx = 0;
     this.knockVy = 0;
     this.aiState = 'chase';
@@ -90,6 +92,7 @@ export class Enemy {
     this.knockVy = 0;
     this.slowFactor = 1;
     this.slowTimer = 0;
+    this.rootTimer = 0;
 
     this.aiState = 'chase';
     this.aiTimer = 0;
@@ -100,11 +103,43 @@ export class Enemy {
   }
 
   applySlow(slowFraction, duration) {
-    const factor = Math.max(0.35, 1 - slowFraction);
+    const mult = this.tier === 'boss' ? 0.5 : (this.tier === 'miniboss' ? 0.7 : 1.0);
+    const floor = this.tier === 'boss' ? 0.65 : (this.tier === 'miniboss' ? 0.45 : 0.3);
+    const factor = Math.max(floor, 1 - slowFraction * mult);
     if (factor < this.slowFactor || duration > this.slowTimer) {
       this.slowFactor = Math.min(this.slowFactor, factor);
       this.slowTimer = Math.max(this.slowTimer, duration);
     }
+  }
+
+  applyRoot(duration) {
+    if (this.tier === 'boss' || this.tier === 'miniboss') return false;
+    this.rootTimer = Math.max(this.rootTimer, duration);
+    this.knockVx = 0;
+    this.knockVy = 0;
+    if (this.config.behavior === 'charger' && (this.aiState === 'windup' || this.aiState === 'dash')) {
+      this.aiState = 'chase';
+      this.aiTimer = 0;
+      this.dashRemaining = 0;
+      this.telegraph.active = false;
+      this.skillCooldown = Math.max(this.skillCooldown, this.config.dashCooldown);
+    }
+    return true;
+  }
+
+  applyPull(cx, cy, pullSpeed, dt, gameMap) {
+    if (this.tier === 'boss' || this.aiState === 'windup' || this.aiState === 'dash') {
+      return false;
+    }
+    const scale = this.tier === 'miniboss' ? 0.2 : 1.0;
+    const dx = cx - this.x;
+    const dy = cy - this.y;
+    const dist = Math.hypot(dx, dy);
+    if (dist < 14) return false;
+    const step = Math.min(dist - 12, pullSpeed * scale * dt);
+    if (step <= 0) return false;
+    this._move((dx / dist) * step, (dy / dist) * step, gameMap);
+    return true;
   }
 
   takeDamage(amount, knockX = 0, knockY = 0) {
@@ -137,10 +172,13 @@ export class Enemy {
       this.slowTimer = Math.max(0, this.slowTimer - dt);
       if (this.slowTimer === 0) this.slowFactor = 1;
     }
+    if (this.rootTimer > 0) {
+      this.rootTimer = Math.max(0, this.rootTimer - dt);
+    }
     if (this.skillCooldown > 0) this.skillCooldown = Math.max(0, this.skillCooldown - dt);
 
-    // Apply decaying knockback (suppressed during windup/dash so enemy stays anchored to its telegraph lane)
-    if (this.aiState === 'windup' || this.aiState === 'dash') {
+    // Apply decaying knockback (suppressed during windup/dash or root)
+    if (this.aiState === 'windup' || this.aiState === 'dash' || this.rootTimer > 0) {
       this.knockVx = 0;
       this.knockVy = 0;
     } else if (Math.abs(this.knockVx) > 2 || Math.abs(this.knockVy) > 2) {
@@ -157,11 +195,13 @@ export class Enemy {
     const dirY = toY / dist;
     if (Math.abs(dirX) > 0.05) this.facingX = dirX >= 0 ? 1 : -1;
 
-    const effSpeed = this.speed * this.slowFactor;
+    const effSpeed = this.rootTimer > 0 ? 0 : this.speed * this.slowFactor;
     const behavior = this.config.behavior;
 
     if (behavior === 'ranged') {
       this._updateRanged(dt, dirX, dirY, dist, effSpeed, gameMap, spawnEnemyProjectile);
+    } else if (this.rootTimer > 0) {
+      this.telegraph.active = false;
     } else if (behavior === 'charger') {
       this._updateCharger(dt, dirX, dirY, dist, effSpeed, gameMap);
     } else if (behavior === 'boss') {
@@ -281,7 +321,7 @@ export class Enemy {
           this.dashDirX = dirX;
           this.dashDirY = dirY;
           const maxTravel = gameMap
-            ? gameMap.raycastTallObstacle(this.x, this.y, dirX, dirY, this.config.dashRange, this.radius)
+            ? gameMap.raycastGroundObstacle(this.x, this.y, dirX, dirY, this.config.dashRange, this.radius)
             : this.config.dashRange;
           this.dashRemaining = maxTravel;
           this.telegraph.active = true;

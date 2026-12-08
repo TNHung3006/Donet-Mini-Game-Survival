@@ -14,8 +14,9 @@ export class Projectile {
     this.radius = 6;
     this.pierceLeft = 0;
     this.splashRadius = 0;
+    this.knockback = 70;
     this.owner = 'player'; // player | enemy
-    this.kind = 'bullet';  // bullet | bolt | orb | homing | boomerang | enemy_bolt
+    this.kind = 'bullet';  // bullet | heavy_bullet | bolt | orb | homing | boomerang | enemy_bolt
     this.color = '#fde047';
     this.life = 2.0;
     this.maxLife = 2.0;
@@ -42,6 +43,7 @@ export class Projectile {
     this.radius = opts.radius ?? 6;
     this.pierceLeft = opts.pierce ?? 0;
     this.splashRadius = opts.splashRadius ?? 0;
+    this.knockback = opts.knockback ?? 70;
     this.owner = opts.owner || 'player';
     this.kind = opts.kind || 'bullet';
     this.color = opts.color || '#fde047';

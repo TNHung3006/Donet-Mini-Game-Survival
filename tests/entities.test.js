@@ -91,3 +91,75 @@ test('Piercing bolt tracks hit enemy IDs without double-hitting and distant gem 
   assertEqual(ft.update(0.1), true);
   assertEqual(ft.update(0.6), false);
 });
+
+test('Enemy root stops movement, suppresses knockback, interrupts Charger windup/dash, and bosses are immune', () => {
+  const map = new GameMap('moonlit_forest', 1);
+  map.obstacles = [];
+  const player = new Player('crossbowman', 700, 500);
+
+  const charger = new Enemy();
+  charger.reset('charger', 500, 500, 1, 1);
+  charger.update(0.05, player, map, () => {});
+  assertEqual(charger.aiState, 'windup');
+  assertEqual(charger.applyRoot(0.65), true);
+  assertEqual(charger.aiState, 'chase', 'root cancels charger windup');
+  assertEqual(charger.telegraph.active, false, 'root clears red telegraph');
+  assert(charger.skillCooldown > 0, 'root starts dash cooldown');
+
+  const rx = charger.x;
+  charger.takeDamage(10, -240, 0);
+  charger.update(0.05, player, map, () => {});
+  assertEqual(charger.x, rx, 'rooted enemy neither moves nor slides from knockback');
+
+  const boss = new Enemy();
+  boss.reset('final_boss', 500, 500, 1, 1);
+  assertEqual(boss.applyRoot(1.0), false, 'final boss is immune to root');
+  assertEqual(boss.rootTimer, 0);
+  boss.applySlow(0.6, 1.0);
+  assert(boss.slowFactor >= 0.65 - 1e-6, `final boss slow capped (got ${boss.slowFactor})`);
+});
+
+test('Enemy pull draws normal enemies without clipping obstacles, resists on miniboss, and ignores final boss', () => {
+  const map = new GameMap('ancient_ruins', 1);
+  map.obstacles = [{ id: 1, kind: 'stone_pillar', shape: 'circle', x: 560, y: 500, radius: 40, height: 'tall' }];
+
+  const zombie = new Enemy();
+  zombie.reset('zombie', 480, 500, 1, 1);
+  for (let i = 0; i < 12; i++) zombie.applyPull(640, 500, 200, 0.05, map);
+  assertEqual(map.isBlockedGround(zombie.x, zombie.y, zombie.radius), false, 'pulled ground enemy never clips into obstacle');
+
+  const openZombie = new Enemy();
+  openZombie.reset('zombie', 300, 300, 1, 1);
+  openZombie.applyPull(420, 300, 200, 0.1, map);
+  assert(openZombie.x > 315, 'normal enemy pulled toward well center');
+
+  const mb = new Enemy();
+  mb.reset('mini_boss', 300, 300, 1, 1);
+  mb.applyPull(420, 300, 200, 0.1, map);
+  assert(mb.x > 300 && mb.x < 308, `mini_boss takes 0.2x pull (x=${mb.x})`);
+
+  const boss = new Enemy();
+  boss.reset('final_boss', 300, 300, 1, 1);
+  assertEqual(boss.applyPull(420, 300, 200, 0.1, map), false);
+  assertEqual(boss.x, 300, 'final_boss immune to pull');
+});
+
+test('Final Boss dash telegraph clamps at low lava pool and Projectile preserves custom knockback', () => {
+  const map = new GameMap('volcanic_wasteland', 1);
+  map.obstacles = [{ id: 1, kind: 'lava_pool', shape: 'circle', x: 520, y: 500, radius: 45, height: 'low' }];
+  const player = new Player('gunner', 760, 500);
+  const boss = new Enemy();
+  boss.reset('final_boss', 340, 500, 1, 1);
+  boss.skillCooldown = 0;
+  boss.bossPatternToggle = 1; // next toggle => 0 (dash)
+  boss.update(0.05, player, map, () => {});
+  assertEqual(boss.aiState, 'windup');
+  assert(boss.telegraph.x2 <= 440, `final boss dash telegraph clamped before lava pool (got ${boss.telegraph.x2})`);
+
+  const pDefault = new Projectile();
+  pDefault.reset({ x: 0, y: 0, vx: 100, vy: 0 });
+  assertEqual(pDefault.knockback, 70);
+  const pHeavy = new Projectile();
+  pHeavy.reset({ x: 0, y: 0, vx: 100, vy: 0, knockback: 220, kind: 'heavy_bullet' });
+  assertEqual(pHeavy.knockback, 220);
+});
