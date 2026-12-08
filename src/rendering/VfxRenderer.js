@@ -1,5 +1,5 @@
 export class VfxRenderer {
-  constructor(maxEffects = 96) {
+  constructor(maxEffects = 128) {
     this.maxEffects = maxEffects;
     this.effects = [];
   }
@@ -44,19 +44,106 @@ export class VfxRenderer {
       ctx.restore();
     }
 
-    // Crossbowman Arrow Rain target zones
+    // Mage Gravity Well zones (counter-rotating arcane rune rings + inward spiral vortex)
+    if (skillRenderState && skillRenderState.gravityWells) {
+      for (let i = 0; i < skillRenderState.gravityWells.length; i++) {
+        const w = skillRenderState.gravityWells[i];
+        const ratio = Math.max(0, Math.min(1, w.life / (w.maxLife || 1)));
+        const charge = 1 - ratio;
+        ctx.save();
+        ctx.translate(w.x, w.y);
+
+        // Dark arcane gravity field fill
+        ctx.fillStyle = `rgba(126, 34, 206, ${0.16 + charge * 0.14})`;
+        ctx.beginPath();
+        ctx.arc(0, 0, w.radius, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Outer rotating rune ring
+        ctx.save();
+        ctx.rotate(time * 2.2);
+        ctx.strokeStyle = `rgba(216, 180, 254, ${0.55 + charge * 0.35})`;
+        ctx.lineWidth = 3;
+        ctx.setLineDash([14, 10]);
+        ctx.beginPath();
+        ctx.arc(0, 0, w.radius * 0.94, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+
+        // Inner counter-rotating ring
+        ctx.save();
+        ctx.rotate(-time * 3.4);
+        ctx.strokeStyle = 'rgba(240, 171, 252, 0.72)';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([8, 8]);
+        ctx.beginPath();
+        ctx.arc(0, 0, w.radius * 0.56, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+
+        // 6 inward-pulling vortex streaks
+        ctx.strokeStyle = 'rgba(232, 121, 249, 0.65)';
+        ctx.lineWidth = 2;
+        for (let s = 0; s < 6; s++) {
+          const phase = (time * 1.8 + s / 6) % 1;
+          const rOuter = w.radius * (1 - phase * 0.72);
+          const rInner = Math.max(12, rOuter - 28);
+          const a = (s / 6) * Math.PI * 2 + time * 2.8 + phase * 1.2;
+          ctx.beginPath();
+          ctx.moveTo(Math.cos(a) * rOuter, Math.sin(a) * rOuter);
+          ctx.lineTo(Math.cos(a + 0.35) * rInner, Math.sin(a + 0.35) * rInner);
+          ctx.stroke();
+        }
+
+        // Collapsing glowing singularity core
+        const coreR = 16 + charge * 18 + Math.sin(time * 14) * 3;
+        ctx.fillStyle = 'rgba(240, 171, 252, 0.45)';
+        ctx.beginPath(); ctx.arc(0, 0, coreR + 8, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#3b0764';
+        ctx.beginPath(); ctx.arc(0, 0, coreR * 0.7, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.arc(0, 0, coreR * 0.75, 0, Math.PI * 2); ctx.stroke();
+
+        ctx.restore();
+      }
+    }
+
+    // Crossbowman Pinning Arrow Rain target zones
     if (skillRenderState && skillRenderState.activeZones) {
       for (let i = 0; i < skillRenderState.activeZones.length; i++) {
         const z = skillRenderState.activeZones[i];
+        const pulse = 0.94 + Math.sin(time * 9) * 0.06;
         ctx.save();
-        ctx.fillStyle = 'rgba(74, 222, 128, 0.14)';
-        ctx.strokeStyle = 'rgba(74, 222, 128, 0.72)';
-        ctx.lineWidth = 2;
-        ctx.setLineDash([8, 6]);
+        ctx.translate(z.x, z.y);
+        ctx.fillStyle = 'rgba(16, 185, 129, 0.14)';
         ctx.beginPath();
-        ctx.arc(z.x, z.y, z.radius, 0, Math.PI * 2);
+        ctx.arc(0, 0, z.radius, 0, Math.PI * 2);
         ctx.fill();
+
+        ctx.save();
+        ctx.rotate(time * 1.4);
+        ctx.strokeStyle = 'rgba(52, 211, 153, 0.85)';
+        ctx.lineWidth = 2.5;
+        ctx.setLineDash([12, 8]);
+        ctx.beginPath();
+        ctx.arc(0, 0, z.radius * pulse, 0, Math.PI * 2);
         ctx.stroke();
+        ctx.restore();
+
+        // Inner reticle ring + 4 cardinal lock ticks
+        ctx.strokeStyle = 'rgba(167, 243, 208, 0.55)';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(0, 0, z.radius * 0.52, 0, Math.PI * 2);
+        ctx.stroke();
+        for (let k = 0; k < 4; k++) {
+          const a = k * Math.PI * 0.5;
+          ctx.beginPath();
+          ctx.moveTo(Math.cos(a) * (z.radius - 16), Math.sin(a) * (z.radius - 16));
+          ctx.lineTo(Math.cos(a) * (z.radius + 6), Math.sin(a) * (z.radius + 6));
+          ctx.stroke();
+        }
         ctx.restore();
       }
     }
@@ -143,6 +230,105 @@ export class VfxRenderer {
         ctx.beginPath();
         ctx.arc(fx.x, fx.y, fx.radius * (0.85 + progress * 0.16), startA + 0.12, endA - 0.12);
         ctx.stroke();
+      } else if (fx.kind === 'shockwave') {
+        // Gunner multi-ring electric shockwave + radial arc spokes
+        const rOuter = fx.radius * (0.22 + progress * 0.82);
+        const rMid = fx.radius * (0.12 + progress * 0.65);
+        ctx.fillStyle = 'rgba(56, 189, 248, 0.18)';
+        ctx.beginPath(); ctx.arc(fx.x, fx.y, rOuter, 0, Math.PI * 2); ctx.fill();
+
+        ctx.strokeStyle = '#38bdf8';
+        ctx.lineWidth = 10 * alpha + 2;
+        ctx.beginPath(); ctx.arc(fx.x, fx.y, rOuter, 0, Math.PI * 2); ctx.stroke();
+
+        ctx.strokeStyle = '#fde047';
+        ctx.lineWidth = 4 * alpha + 1.5;
+        ctx.beginPath(); ctx.arc(fx.x, fx.y, rMid, 0, Math.PI * 2); ctx.stroke();
+
+        ctx.strokeStyle = '#e0f2fe';
+        ctx.lineWidth = 2.2;
+        for (let k = 0; k < 8; k++) {
+          const a = (k / 8) * Math.PI * 2 + progress * 0.6;
+          const r0 = rMid * 0.45;
+          const midR = (r0 + rOuter) * 0.5;
+          const bend = (k % 2 === 0 ? 1 : -1) * 0.14;
+          ctx.beginPath();
+          ctx.moveTo(fx.x + Math.cos(a) * r0, fx.y + Math.sin(a) * r0);
+          ctx.lineTo(fx.x + Math.cos(a + bend) * midR, fx.y + Math.sin(a + bend) * midR);
+          ctx.lineTo(fx.x + Math.cos(a) * rOuter, fx.y + Math.sin(a) * rOuter);
+          ctx.stroke();
+        }
+      } else if (fx.kind === 'gravity_detonate') {
+        // Mage singularity final burst
+        const r = fx.radius * (0.2 + progress * 0.86);
+        ctx.fillStyle = 'rgba(232, 121, 249, 0.28)';
+        ctx.beginPath(); ctx.arc(fx.x, fx.y, r, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = '#f0abfc';
+        ctx.lineWidth = 14 * alpha + 3;
+        ctx.beginPath(); ctx.arc(fx.x, fx.y, r, 0, Math.PI * 2); ctx.stroke();
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 4 * alpha;
+        ctx.beginPath(); ctx.arc(fx.x, fx.y, r * 0.72, 0, Math.PI * 2); ctx.stroke();
+        for (let k = 0; k < 8; k++) {
+          const a = (k / 8) * Math.PI * 2;
+          ctx.beginPath();
+          ctx.moveTo(fx.x + Math.cos(a) * (r * 0.3), fx.y + Math.sin(a) * (r * 0.3));
+          ctx.lineTo(fx.x + Math.cos(a) * (r * 1.06), fx.y + Math.sin(a) * (r * 1.06));
+          ctx.stroke();
+        }
+      } else if (fx.kind === 'whirlwind_fire') {
+        // Warrior 2-layer flaming dragon whirlwind
+        const phase = (fx.pulseIndex || 0) * Math.PI + progress * Math.PI * 2.4;
+        const r = fx.radius * (0.78 + progress * 0.22);
+        ctx.fillStyle = 'rgba(251, 146, 60, 0.16)';
+        ctx.beginPath(); ctx.arc(fx.x, fx.y, r, 0, Math.PI * 2); ctx.fill();
+
+        ctx.lineCap = 'round';
+        ctx.strokeStyle = '#ea580c';
+        ctx.lineWidth = 16 * alpha + 4;
+        ctx.beginPath();
+        ctx.arc(fx.x, fx.y, r, phase, phase + Math.PI * 1.45);
+        ctx.stroke();
+
+        ctx.strokeStyle = '#fbbf24';
+        ctx.lineWidth = 10 * alpha + 2;
+        ctx.beginPath();
+        ctx.arc(fx.x, fx.y, r * 0.82, phase + Math.PI * 0.85, phase + Math.PI * 2.25);
+        ctx.stroke();
+
+        ctx.strokeStyle = '#fef9c3';
+        ctx.lineWidth = 3.5 * alpha;
+        ctx.beginPath();
+        ctx.arc(fx.x, fx.y, r * 0.92, phase + 0.15, phase + Math.PI * 1.2);
+        ctx.stroke();
+      } else if (fx.kind === 'arrow_rain_pin' || fx.kind === 'arrow_rain_tick') {
+        const count = fx.isOpening ? 12 : 9;
+        for (let k = 0; k < count; k++) {
+          const a = (k / count) * Math.PI * 2 + progress * 2.6;
+          const ringFrac = ((k % 3) + 1) / 3.2;
+          const d = fx.radius * ringFrac;
+          const ax = fx.x + Math.cos(a) * d;
+          const ay = fx.y + Math.sin(a) * d;
+          ctx.strokeStyle = '#34d399';
+          ctx.lineWidth = 3.2;
+          ctx.beginPath();
+          ctx.moveTo(ax + 14, ay - 46);
+          ctx.lineTo(ax, ay);
+          ctx.stroke();
+          ctx.strokeStyle = '#ecfccb';
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.moveTo(ax + 10, ay - 34);
+          ctx.lineTo(ax, ay);
+          ctx.stroke();
+          if (fx.isOpening) {
+            ctx.strokeStyle = 'rgba(167, 243, 208, 0.85)';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.arc(ax, ay, 8 + progress * 10, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+        }
       } else if (fx.kind === 'whirlwind' || fx.kind === 'fire_nova' || fx.kind === 'blink_nova' || fx.kind === 'explosion') {
         const r = fx.radius * (0.3 + progress * 0.72);
         ctx.strokeStyle = fx.color;
@@ -180,19 +366,6 @@ export class VfxRenderer {
         ctx.strokeStyle = '#ffffff';
         ctx.lineWidth = 2;
         ctx.stroke();
-      } else if (fx.kind === 'arrow_rain_tick') {
-        ctx.strokeStyle = '#bbf7d0';
-        ctx.lineWidth = 2.5;
-        for (let k = 0; k < 7; k++) {
-          const a = (k / 7) * Math.PI * 2 + progress * 3;
-          const d = (k % 3) * (fx.radius * 0.32) + 14;
-          const ax = fx.x + Math.cos(a) * d;
-          const ay = fx.y + Math.sin(a) * d;
-          ctx.beginPath();
-          ctx.moveTo(ax + 10, ay - 36);
-          ctx.lineTo(ax, ay);
-          ctx.stroke();
-        }
       } else if (fx.kind === 'muzzle') {
         ctx.fillStyle = fx.color;
         ctx.beginPath();

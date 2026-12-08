@@ -133,3 +133,39 @@ test('regression: stray keys do not leak across state transitions, Digit2 syncs 
   assertEqual(engine.state, 'Victory', 'reaching 180s wins immediately without same-frame lethal override');
   engine.destroy();
 });
+
+test('all 4 reworked Space active skills run end-to-end via GameEngine and clear cleanly on restart', () => {
+  const canvas = document.createElement('canvas');
+  canvas.width = 1000; canvas.height = 700;
+  const ui = makeStubUI();
+  const engine = new GameEngine(canvas, ui, new SoundManager());
+  engine.init();
+
+  for (const classId of ['gunner', 'mage', 'crossbowman', 'warrior']) {
+    engine.startRun(classId);
+    for (let i = 0; i < 35; i++) engine.step(0.05);
+    assertEqual(engine.state, 'Playing');
+    const e = engine.enemies.acquire();
+    e.reset('zombie', engine.player.x + 110, engine.player.y, 1, 1);
+    engine.input.onKeyDown('Space');
+    engine.step(0.05);
+    engine.input.onKeyUp('Space');
+    assert(engine.player.activeCooldown > 0, `${classId} Space cast entered cooldown`);
+    if (classId === 'gunner') assert(engine.projectiles.activeCount >= 9, 'gunner spawned 9-bullet fan');
+    if (classId === 'mage') assertEqual(engine.skills.gravityWells.length, 1, 'mage spawned gravity well');
+    if (classId === 'crossbowman') assertEqual(engine.skills.arrowRainZones.length, 1, 'crossbowman spawned pinning volley');
+    if (classId === 'warrior') assertEqual(engine.skills.pendingWhirlwinds.length, 1, 'warrior queued pulse 2');
+    engine.render();
+  }
+
+  // Restart and returnToCharacterSelect clear all active zones and delayed pulses
+  engine.returnToCharacterSelect();
+  assertEqual(engine.skills.gravityWells.length, 0);
+  assertEqual(engine.skills.arrowRainZones.length, 0);
+  assertEqual(engine.skills.pendingWhirlwinds.length, 0);
+  engine.startRun('gunner');
+  assertEqual(engine.skills.gravityWells.length, 0);
+  assertEqual(engine.skills.arrowRainZones.length, 0);
+  assertEqual(engine.skills.pendingWhirlwinds.length, 0);
+  engine.destroy();
+});

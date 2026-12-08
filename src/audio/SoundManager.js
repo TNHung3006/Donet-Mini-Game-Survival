@@ -81,6 +81,27 @@ export class SoundManager {
         this._tone(260, 680, 0.18, 'sawtooth', 0.07);
         this._tone(520, 880, 0.15, 'triangle', 0.05, 0.05);
         break;
+      case 'shockwave':
+        this._tone(220, 58, 0.24, 'sawtooth', 0.095, 0);
+        this._tone(740, 260, 0.16, 'square', 0.05, 0.02);
+        break;
+      case 'gravity_well':
+        this._tone(180, 92, 0.34, 'sine', 0.085, 0);
+        this._tone(360, 140, 0.28, 'triangle', 0.05, 0.05);
+        break;
+      case 'gravity_explode':
+        this._tone(480, 70, 0.32, 'sawtooth', 0.1, 0);
+        this._tone(880, 220, 0.2, 'triangle', 0.06, 0.03);
+        break;
+      case 'arrow_rain':
+        this._tone(920, 420, 0.09, 'triangle', 0.065, 0);
+        this._tone(1040, 480, 0.09, 'triangle', 0.06, 0.055);
+        this._tone(1160, 520, 0.11, 'triangle', 0.06, 0.11);
+        break;
+      case 'whirlwind':
+        this._tone(280, 120, 0.19, 'sawtooth', 0.085, 0);
+        this._tone(420, 620, 0.14, 'triangle', 0.055, 0.04);
+        break;
       case 'levelup':
         this._tone(523, 523, 0.12, 'triangle', 0.08, 0);
         this._tone(659, 659, 0.12, 'triangle', 0.08, 0.08);

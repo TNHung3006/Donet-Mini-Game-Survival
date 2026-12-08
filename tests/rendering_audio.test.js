@@ -33,6 +33,11 @@ test('Renderer draws full scene with minimap and SoundManager plays/mutes safely
   const vfx = new VfxRenderer();
   vfx.emit({ kind: 'slash', x: 1200, y: 1200, angle: 0, radius: 120, arcRad: 2.2, color: '#fbbf24', life: 0.25 });
   vfx.emit({ kind: 'lightning', points: [{ x: 1200, y: 1200 }, { x: 1300, y: 1220 }], color: '#fde047', life: 0.25 });
+  vfx.emit({ kind: 'shockwave', x: 1200, y: 1200, radius: 205, color: '#38bdf8', life: 0.38 });
+  vfx.emit({ kind: 'gravity_detonate', x: 1260, y: 1200, radius: 205, color: '#e879f9', life: 0.42 });
+  vfx.emit({ kind: 'arrow_rain_pin', x: 1150, y: 1180, radius: 175, color: '#34d399', life: 0.28, isOpening: true });
+  vfx.emit({ kind: 'whirlwind_fire', x: 1200, y: 1200, radius: 185, pulseIndex: 0, color: '#fb923c', life: 0.34 });
+  assertEqual(vfx.maxEffects, 128, 'VfxRenderer bumped cap for layered skill effects');
 
   const canvas = document.createElement('canvas');
   canvas.width = 1000;
@@ -43,20 +48,33 @@ test('Renderer draws full scene with minimap and SoundManager plays/mutes safely
   const camera = new Camera(1000, 700, 2400, 2400);
   camera.snapTo(1200, 1200);
   const player = new Player('warrior', 1200, 1200);
+  player.tempShieldTimer = 1.5;
   const enemies = new ObjectPool(10, () => new Enemy(), (e) => e.clear());
   const e = enemies.acquire();
   e.reset('final_boss', 1300, 1200, 1, 1);
+  const rooted = enemies.acquire();
+  rooted.reset('zombie', 1250, 1230, 1, 1);
+  rooted.applyRoot(0.65);
+
+  const projectiles = new ObjectPool(10, () => new Projectile(), (p) => p.clear());
+  const hp = projectiles.acquire();
+  hp.reset({ x: 1220, y: 1200, vx: 600, vy: 0, radius: 7, knockback: 220, owner: 'player', kind: 'heavy_bullet', color: '#38bdf8' });
 
   renderer.render({
     gameMap,
     camera,
     player,
     enemies,
-    projectiles: new ObjectPool(10, () => new Projectile(), (p) => p.clear()),
+    projectiles,
     gems: new ObjectPool(10, () => new ExperienceGem(), (g) => g.clear()),
     particles: new ObjectPool(10, () => new Particle(), (p) => p.clear()),
     damageTexts: new ObjectPool(10, () => new FloatingText(), (t) => t.clear()),
-    skillRenderState: { orbs: [{ x: 1260, y: 1200, radius: 11, color: '#38bdf8' }], activeZones: [], frostAura: { x: 1200, y: 1200, radius: 140, level: 2 } },
+    skillRenderState: {
+      orbs: [{ x: 1260, y: 1200, radius: 11, color: '#38bdf8' }],
+      activeZones: [{ x: 1150, y: 1180, radius: 175, life: 1.2, maxLife: 1.8 }],
+      gravityWells: [{ x: 1260, y: 1200, radius: 175, life: 1.5, maxLife: 2.4 }],
+      frostAura: { x: 1200, y: 1200, radius: 150, level: 2 }
+    },
     time: 1.5
   });
 
@@ -72,4 +90,7 @@ test('Renderer draws full scene with minimap and SoundManager plays/mutes safely
   sound.play('boss');
   assertEqual(sound.toggleMute(), false);
   sound.play('gem');
+  for (const sfx of ['shockwave', 'gravity_well', 'gravity_explode', 'arrow_rain', 'whirlwind']) {
+    sound.play(sfx);
+  }
 });

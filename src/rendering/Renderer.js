@@ -98,7 +98,7 @@ export class Renderer {
       } else if (item.kind === 'enemy') {
         this._drawEnemy(ctx, item.ref);
       } else {
-        this._drawPlayer(ctx, item.ref);
+        this._drawPlayer(ctx, item.ref, time);
       }
     }
 
@@ -213,7 +213,7 @@ export class Renderer {
     ctx.restore();
   }
 
-  _drawPlayer(ctx, player) {
+  _drawPlayer(ctx, player, time = 0) {
     const sheet = this.baker.characters[player.classId] || this.baker.characters.gunner;
     const frameIdx = player.isMoving ? Math.floor(player.animTime * 9) % 4 : (Math.floor(player.animTime * 2) % 2) * 2;
     const sprite = player.hurtFlashTimer > 0 ? sheet.flashFrames[frameIdx] : sheet.frames[frameIdx];
@@ -227,11 +227,15 @@ export class Renderer {
     ctx.ellipse(0, 18, 17, 7, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Warrior shield ring when active
+    // Warrior radiant golden shield barrier when active
     if (player.tempShieldTimer > 0) {
-      ctx.strokeStyle = 'rgba(251, 191, 36, 0.75)';
+      ctx.fillStyle = 'rgba(251, 191, 36, 0.14)';
+      ctx.beginPath(); ctx.arc(0, 0, 29, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = 'rgba(251, 191, 36, 0.85)';
       ctx.lineWidth = 3;
-      ctx.beginPath(); ctx.arc(0, 0, 27, 0, Math.PI * 2); ctx.stroke();
+      const rot = time * 4;
+      ctx.beginPath(); ctx.arc(0, 0, 29, rot, rot + Math.PI * 0.75); ctx.stroke();
+      ctx.beginPath(); ctx.arc(0, 0, 29, rot + Math.PI, rot + Math.PI * 1.75); ctx.stroke();
     }
 
     const scaleX = player.facingX < -0.05 ? -1 : 1;
@@ -256,8 +260,23 @@ export class Renderer {
     ctx.ellipse(0, e.radius * 0.85, e.radius * 0.9, e.radius * 0.4, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Chilled frost indicator
-    if (e.slowTimer > 0) {
+    // Rooted emerald snare ring indicator
+    if (e.rootTimer > 0) {
+      const rSnare = e.radius + 5;
+      ctx.strokeStyle = '#34d399';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.arc(0, 4, rSnare, 0, Math.PI * 2); ctx.stroke();
+      ctx.strokeStyle = '#d1fae5';
+      ctx.lineWidth = 2;
+      for (let k = 0; k < 4; k++) {
+        const a = k * Math.PI * 0.5 + Math.PI * 0.25;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(a) * (rSnare - 4), 4 + Math.sin(a) * (rSnare - 4));
+        ctx.lineTo(Math.cos(a) * (rSnare + 5), 4 + Math.sin(a) * (rSnare + 5));
+        ctx.stroke();
+      }
+    } else if (e.slowTimer > 0) {
+      // Chilled frost indicator
       ctx.strokeStyle = 'rgba(103, 232, 249, 0.7)';
       ctx.lineWidth = 2;
       ctx.beginPath(); ctx.arc(0, 0, e.radius + 3, 0, Math.PI * 2); ctx.stroke();
@@ -295,6 +314,24 @@ export class Renderer {
       ctx.strokeStyle = '#ffffff';
       ctx.lineWidth = 1.5;
       ctx.stroke();
+    } else if (p.kind === 'heavy_bullet') {
+      // Energized Gunner Space repulsor shot
+      ctx.strokeStyle = '#38bdf8';
+      ctx.globalAlpha = 0.65;
+      ctx.lineWidth = p.radius * 2.1;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(p.prevX, p.prevY);
+      ctx.lineTo(p.x, p.y);
+      ctx.stroke();
+
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = '#38bdf8';
+      ctx.beginPath(); ctx.arc(p.x, p.y, p.radius + 2, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#fde047';
+      ctx.beginPath(); ctx.arc(p.x, p.y, p.radius * 0.8, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath(); ctx.arc(p.x, p.y, p.radius * 0.42, 0, Math.PI * 2); ctx.fill();
     } else if (p.kind === 'bolt') {
       const a = Math.atan2(p.vy, p.vx);
       ctx.translate(p.x, p.y);

@@ -194,6 +194,10 @@ export class GameEngine {
   grantPlayerExp(amount) {
     if (!this.player) return;
     const levels = this.player.gainExp(amount);
+    if (levels > 0 && this.player.lastLevelHeal > 0 && this.combat) {
+      this.combat.spawnDamageText(this.player.x, this.player.y - 26, `+${this.player.lastLevelHeal} HP`, false, '#4ade80');
+      this.player.lastLevelHeal = 0;
+    }
     if (levels > 0) {
       this._queueLevelUps(levels);
     }
@@ -250,6 +254,7 @@ export class GameEngine {
     this.particles.clear();
     this.damageTexts.clear();
     this.vfx.clear();
+    if (this.skills) this.skills.reset();
     this._setState('CharacterSelect');
   }
 
@@ -336,22 +341,17 @@ export class GameEngine {
     this.player.update(dt, this._moveVec.x, this._moveVec.y, this.gameMap);
 
     if (this.input.consumeKeyPress('Space') && this.player.canCastActive()) {
-      const nearest = this.grid.queryNearest(this.player.x, this.player.y, 520, (e) => e.active);
+      const nearest = this.grid.queryNearest(this.player.x, this.player.y, 540, (e) => e.active);
       this.player.triggerActiveSkill(this.gameMap, nearest, {
         spawnProjectile: (opts) => this.combat.spawnProjectile(opts),
-        onWhirlwind: (x, y, r, dmg) => this.combat.triggerWhirlwind(x, y, r, dmg),
-        onBlinkNova: (ox, oy, nx, ny, r, dmg, slow, dur) =>
-          this.combat.triggerBlinkNova(ox, oy, nx, ny, r, dmg, slow, dur),
-        onArrowRain: (x, y, r, dur, dmg) => {
-          this.skills.addArrowRain(x, y, r, dur, dmg);
-          this.audio.play('active');
-        },
-        onVfx: () => {
-          if (this.player.classId === 'gunner') {
-            this.camera.addShake(4, 0.14);
-            this.audio.play('active');
-          }
-        }
+        onShockwave: (x, y, r, dmg, kb, slow, dur) =>
+          this.combat.triggerShockwave(x, y, r, dmg, kb, slow, dur),
+        onGravityWell: (x, y, skillCfg, baseDmg) =>
+          this.skills.addGravityWell(x, y, skillCfg, baseDmg),
+        onPinningVolley: (x, y, skillCfg, baseDmg) =>
+          this.skills.addPinningVolley(x, y, skillCfg, baseDmg),
+        onWhirlwindCharge: (skillCfg, baseDmg, meleeBonus) =>
+          this.skills.triggerWhirlwindCharge(skillCfg, baseDmg, meleeBonus)
       });
     }
 
