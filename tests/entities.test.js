@@ -7,26 +7,70 @@ import { Particle, FloatingText } from '../src/entities/Particle.js';
 import { ObjectPool } from '../src/core/ObjectPool.js';
 import { GameMap } from '../src/world/GameMap.js';
 
-test('Mage Space blink clamps cleanly outside solid obstacles and map bounds', () => {
+test('Ranged Space skills never dash/blink, clamp fallback targets in bounds, and Gunner grants emergency i-frame', () => {
   const map = new GameMap('ancient_ruins', 1);
-  map.obstacles = [{ id: 1, kind: 'stone_pillar', shape: 'circle', x: 600, y: 500, radius: 50, height: 'tall' }];
-  const mage = new Player('mage', 480, 500);
-  mage.facingX = 1;
-  mage.facingY = 0;
-  let novaFired = false;
+  map.obstacles = [];
+
+  // Gunner: no dash, 0.2s i-frame, shockwave + 9 heavy bullets with knockback 220
+  const gunner = new Player('gunner', 500, 500);
+  let shockwaveArgs = null;
+  const bullets = [];
   assertEqual(
-    mage.triggerActiveSkill(map, null, {
-      onBlinkNova: () => { novaFired = true; }
+    gunner.triggerActiveSkill(map, null, {
+      onShockwave: (...args) => { shockwaveArgs = args; },
+      spawnProjectile: (opts) => bullets.push(opts)
     }),
     true
   );
-  assert(novaFired, 'triggers arcane blink nova');
-  assertEqual(map.isBlockedGround(mage.x, mage.y, mage.radius), false, 'Mage never lands inside obstacle');
+  assertEqual(gunner.dashTimer, 0, 'gunner no longer dashes');
+  assert(gunner.invulnTimer >= 0.2, 'gunner gets emergency i-frame');
+  assert(shockwaveArgs && shockwaveArgs[2] === 205, 'shockwave radius 205');
+  assertEqual(bullets.length, 9, 'gunner fires 9-bullet fan');
+  assertEqual(bullets[0].knockback, 220, 'fan bullets carry heavy knockback');
 
-  // Blink toward map edge stays inside world
-  mage.x = 50; mage.y = 50; mage.facingX = -1; mage.facingY = 0; mage.activeCooldown = 0;
-  mage.triggerActiveSkill(map, null, { onBlinkNova: () => {} });
-  assertEqual(map.isBlockedGround(mage.x, mage.y, mage.radius), false, 'Mage never blinks out of bounds');
+  // Mage near corner facing outside: no blink, gravity well target clamped inside [60, width-60]
+  const mage = new Player('mage', 40, 40);
+  mage.facingX = -1; mage.facingY = -1;
+  let wellPos = null;
+  mage.triggerActiveSkill(map, null, {
+    onGravityWell: (tx, ty) => { wellPos = { tx, ty }; }
+  });
+  assertEqual(mage.x, 40, 'mage stays in place (no blink)');
+  assertEqual(mage.y, 40);
+  assert(wellPos && wellPos.tx >= 60 && wellPos.ty >= 60, 'gravity well fallback clamped inside arena');
+
+  // Crossbowman near far corner: no dash, speed boost, pinning volley clamped
+  const hunter = new Player('crossbowman', 2360, 2360);
+  hunter.facingX = 1; hunter.facingY = 1;
+  let rainPos = null;
+  hunter.triggerActiveSkill(map, null, {
+    onPinningVolley: (tx, ty) => { rainPos = { tx, ty }; }
+  });
+  assertEqual(hunter.dashTimer, 0, 'crossbowman does not dash');
+  assert(hunter.speedBoostTimer >= 1.8 && hunter.speedBoostMult >= 1.4, 'kite speed boost applied');
+  assert(rainPos && rainPos.tx <= map.width - 60 && rainPos.ty <= map.height - 60, 'arrow rain fallback clamped inside arena');
+
+  // Warrior keeps melee dash + 2.0s shield + whirlwind charge callback
+  const warrior = new Player('warrior', 500, 500);
+  let whirlFired = false;
+  warrior.triggerActiveSkill(map, null, {
+    onWhirlwindCharge: () => { whirlFired = true; }
+  });
+  assert(warrior.dashTimer > 0, 'warrior keeps short melee dash');
+  assertEqual(warrior.tempShieldTimer, 2.0, 'warrior shield lasts 2.0s');
+  assert(whirlFired, 'warrior dispatches whirlwind charge');
+});
+
+test('Player level-up heals 12% maxHp when alive and never resurrects when dead', () => {
+  const p = new Player('mage', 1200, 1200);
+  p.hp = 50;
+  const levels = p.gainExp(60);
+  assertEqual(levels, 1);
+  assertEqual(p.hp, 50 + Math.round(p.maxHp * 0.12), 'heals 12% maxHp on level up');
+
+  p.hp = 0;
+  p.gainExp(200);
+  assertEqual(p.hp, 0, 'dead player never resurrected by level-up heal');
 });
 
 test('Bat flies over tall/low obstacles while Charger telegraph raycast clamps at tall wall', () => {

@@ -24,6 +24,7 @@ export class Player {
     this.level = 1;
     this.exp = 0;
     this.nextLevelExp = 60;
+    this.lastLevelHeal = 0;
 
     this.facingX = 1;
     this.facingY = 0;
@@ -127,11 +128,34 @@ export class Player {
       levelsGained++;
       this.nextLevelExp = Math.round(60 + (this.level - 1) * 38 + Math.pow(this.level - 1, 1.35) * 8);
     }
+    this.lastLevelHeal = 0;
+    if (levelsGained > 0 && this.hp > 0) {
+      const prevHp = this.hp;
+      this.heal(Math.round(this.maxHp * 0.12) * levelsGained);
+      this.lastLevelHeal = Math.round(this.hp - prevHp);
+    }
     return levelsGained;
   }
 
   canCastActive() {
     return this.activeCooldown <= 0;
+  }
+
+  _resolveZoneTarget(gameMap, nearestEnemy, aimX, aimY, castRange, fallbackDist) {
+    let tx = this.x + aimX * fallbackDist;
+    let ty = this.y + aimY * fallbackDist;
+    if (nearestEnemy) {
+      const dist = Math.hypot(nearestEnemy.x - this.x, nearestEnemy.y - this.y);
+      if (dist <= castRange) {
+        tx = nearestEnemy.x;
+        ty = nearestEnemy.y;
+      }
+    }
+    if (gameMap) {
+      tx = Math.max(60, Math.min(gameMap.width - 60, tx));
+      ty = Math.max(60, Math.min(gameMap.height - 60, ty));
+    }
+    return { x: tx, y: ty };
   }
 
   triggerActiveSkill(gameMap, nearestEnemy, callbacks = {}) {
@@ -148,11 +172,18 @@ export class Player {
     aimY /= aimLen;
 
     if (this.classId === 'gunner') {
-      this.dashDirX = aimX;
-      this.dashDirY = aimY;
-      this.dashSpeed = skill.dashSpeed;
-      this.dashTimer = skill.dashDuration;
-      this.invulnTimer = Math.max(this.invulnTimer, skill.dashDuration + 0.12);
+      this.invulnTimer = Math.max(this.invulnTimer, skill.invulnDuration);
+      if (callbacks.onShockwave) {
+        callbacks.onShockwave(
+          this.x,
+          this.y,
+          skill.shockwaveRadius,
+          this.effectiveDamage * skill.shockwaveDamageMult,
+          skill.shockwaveKnockback,
+          skill.slowFactor,
+          skill.slowDuration
+        );
+      }
 
       let fireX = aimX;
       let fireY = aimY;
@@ -164,20 +195,21 @@ export class Player {
       }
       const baseAngle = Math.atan2(fireY, fireX);
       const count = skill.burstCount;
-      const spread = 0.95;
+      const spread = skill.burstSpread;
       for (let i = 0; i < count; i++) {
         const angle = baseAngle + ((i / (count - 1)) - 0.5) * spread;
         if (callbacks.spawnProjectile) {
           callbacks.spawnProjectile({
-            x: this.x + Math.cos(angle) * 16,
-            y: this.y + Math.sin(angle) * 16,
+            x: this.x + Math.cos(angle) * 18,
+            y: this.y + Math.sin(angle) * 18,
             vx: Math.cos(angle) * (this.config.weapon.projectileSpeed * 1.12),
             vy: Math.sin(angle) * (this.config.weapon.projectileSpeed * 1.12),
             damage: this.effectiveDamage * skill.burstDamageMult,
-            radius: 6,
+            radius: 7,
             pierce: 1,
+            knockback: skill.burstKnockback,
             owner: 'player',
-            kind: 'bullet',
+            kind: 'heavy_bullet',
             color: '#38bdf8'
           });
         }
@@ -188,48 +220,24 @@ export class Player {
       this.dashSpeed = skill.dashSpeed;
       this.dashTimer = skill.dashDuration;
       this.tempShieldTimer = skill.shieldDuration;
-      if (callbacks.onWhirlwind) {
-        callbacks.onWhirlwind(this.x, this.y, skill.whirlRadius + this.meleeRangeBonus * 0.6, this.effectiveDamage * skill.whirlDamageMult);
+      if (callbacks.onWhirlwindCharge) {
+        callbacks.onWhirlwindCharge(skill, this.effectiveDamage, this.meleeRangeBonus);
       }
     } else if (this.classId === 'mage') {
-      const originX = this.x;
-      const originY = this.y;
-      const desiredX = originX + aimX * skill.blinkDistance;
-      const desiredY = originY + aimY * skill.blinkDistance;
-      if (gameMap) {
-        gameMap.findNearestOpenGround(originX, originY, desiredX, desiredY, this.radius, this._moveScratch);
-        this.x = this._moveScratch.x;
-        this.y = this._moveScratch.y;
-      } else {
-        this.x = desiredX;
-        this.y = desiredY;
-      }
-      this.invulnTimer = Math.max(this.invulnTimer, 0.25);
-      if (callbacks.onBlinkNova) {
-        callbacks.onBlinkNova(
-          originX,
-          originY,
-          this.x,
-          this.y,
-          skill.novaRadius,
-          this.effectiveDamage * skill.novaDamageMult,
-          skill.slowFactor,
-          skill.slowDuration
-        );
+      const target = this._resolveZoneTarget(
+        gameMap, nearestEnemy, aimX, aimY, skill.castRange, skill.fallbackDist
+      );
+      if (callbacks.onGravityWell) {
+        callbacks.onGravityWell(target.x, target.y, skill, this.effectiveDamage);
       }
     } else if (this.classId === 'crossbowman') {
       this.speedBoostTimer = skill.speedBoostDuration;
       this.speedBoostMult = skill.speedBoostMult;
-      const targetX = nearestEnemy ? nearestEnemy.x : this.x + aimX * 220;
-      const targetY = nearestEnemy ? nearestEnemy.y : this.y + aimY * 220;
-      if (callbacks.onArrowRain) {
-        callbacks.onArrowRain(
-          targetX,
-          targetY,
-          skill.rainRadius,
-          skill.rainDuration,
-          skill.rainDamagePerTick * this.damageMult
-        );
+      const target = this._resolveZoneTarget(
+        gameMap, nearestEnemy, aimX, aimY, skill.castRange, skill.fallbackDist
+      );
+      if (callbacks.onPinningVolley) {
+        callbacks.onPinningVolley(target.x, target.y, skill, this.effectiveDamage);
       }
     }
 
