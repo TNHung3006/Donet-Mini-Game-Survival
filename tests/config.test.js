@@ -19,6 +19,8 @@ import {
 } from '../src/config/maps.js';
 import {
   ENEMY_TYPES,
+  WAVE_PHASES,
+  BOSS_ESCORT_WAVE,
   MATCH_DURATION,
   MINI_BOSS_TIME,
   FINAL_BOSS_TIME
@@ -26,24 +28,38 @@ import {
 
 test('4 character classes match spec stats and active skill cooldowns', () => {
   assertEqual(CHARACTER_LIST.length, 4);
-  assertEqual(CHARACTERS.gunner.maxHp, 110);
-  assertEqual(CHARACTERS.gunner.speed, 245);
+  assertEqual(CHARACTERS.gunner.maxHp, 125);
+  assertEqual(CHARACTERS.gunner.speed, 250);
   assertEqual(CHARACTERS.gunner.armor, 0.05);
+  assertEqual(CHARACTERS.gunner.weapon.damage, 30);
+  assertEqual(CHARACTERS.gunner.weapon.cooldown, 0.38);
+  assertEqual(CHARACTERS.gunner.activeSkill.id, 'shockwave_barrage');
   assertEqual(CHARACTERS.gunner.activeSkill.cooldown, 6);
 
-  assertEqual(CHARACTERS.warrior.maxHp, 150);
-  assertEqual(CHARACTERS.warrior.speed, 225);
+  assertEqual(CHARACTERS.warrior.maxHp, 170);
+  assertEqual(CHARACTERS.warrior.speed, 232);
   assertEqual(CHARACTERS.warrior.armor, 0.15);
-  assertEqual(CHARACTERS.warrior.activeSkill.cooldown, 7);
+  assertEqual(CHARACTERS.warrior.weapon.damage, 48);
+  assertEqual(CHARACTERS.warrior.weapon.cooldown, 0.66);
+  assertEqual(CHARACTERS.warrior.weapon.meleeRange, 134);
+  assertEqual(CHARACTERS.warrior.activeSkill.id, 'whirlwind_charge');
+  assertEqual(CHARACTERS.warrior.activeSkill.cooldown, 6.8);
 
-  assertEqual(CHARACTERS.mage.maxHp, 90);
-  assertEqual(CHARACTERS.mage.speed, 235);
-  assertEqual(CHARACTERS.mage.armor, 0);
-  assertEqual(CHARACTERS.mage.activeSkill.cooldown, 8);
+  assertEqual(CHARACTERS.mage.maxHp, 115);
+  assertEqual(CHARACTERS.mage.speed, 240);
+  assertEqual(CHARACTERS.mage.armor, 0.05);
+  assertEqual(CHARACTERS.mage.weapon.damage, 46);
+  assertEqual(CHARACTERS.mage.weapon.cooldown, 0.78);
+  assertEqual(CHARACTERS.mage.weapon.splashRadius, 88);
+  assertEqual(CHARACTERS.mage.activeSkill.id, 'gravity_well');
+  assertEqual(CHARACTERS.mage.activeSkill.cooldown, 7.5);
 
-  assertEqual(CHARACTERS.crossbowman.maxHp, 100);
-  assertEqual(CHARACTERS.crossbowman.speed, 265);
+  assertEqual(CHARACTERS.crossbowman.maxHp, 115);
+  assertEqual(CHARACTERS.crossbowman.speed, 270);
   assertEqual(CHARACTERS.crossbowman.armor, 0.05);
+  assertEqual(CHARACTERS.crossbowman.weapon.damage, 28);
+  assertEqual(CHARACTERS.crossbowman.weapon.cooldown, 0.33);
+  assertEqual(CHARACTERS.crossbowman.activeSkill.id, 'pinning_volley');
   assertEqual(CHARACTERS.crossbowman.activeSkill.cooldown, 6.5);
   assertEqual(getCharacterConfig('unknown').id, 'gunner');
 });
@@ -57,6 +73,18 @@ test('skill catalog defines 6 secondary skills, 7 core upgrades, and spec caps',
   for (const skill of Object.values(SECONDARY_SKILLS)) {
     assertEqual(skill.levels.length, 5, `${skill.id} has 5 levels`);
   }
+  assertEqual(SECONDARY_SKILLS.orbiting_orbs.levels[0].damage, 22);
+  assertEqual(SECONDARY_SKILLS.orbiting_orbs.levels[4].radius, 124);
+  assertEqual(SECONDARY_SKILLS.chain_lightning.levels[0].cooldown, 1.85);
+  assertEqual(SECONDARY_SKILLS.chain_lightning.levels[4].targets, 8);
+  assertEqual(SECONDARY_SKILLS.fire_nova.levels[0].radius, 160);
+  assertEqual(SECONDARY_SKILLS.fire_nova.levels[4].damage, 130);
+  assertEqual(SECONDARY_SKILLS.frost_aura.levels[0].slow, 0.4);
+  assertEqual(SECONDARY_SKILLS.frost_aura.levels[4].radius, 250);
+  assertEqual(SECONDARY_SKILLS.homing_starbolts.levels[0].count, 2);
+  assertEqual(SECONDARY_SKILLS.homing_starbolts.levels[4].count, 6);
+  assertEqual(SECONDARY_SKILLS.boomerang_blades.levels[0].count, 2);
+  assertEqual(SECONDARY_SKILLS.boomerang_blades.levels[4].count, 5);
 });
 
 test('map configs cover 3 biomes, lava is low obstacle, and random picker never repeats immediately', () => {
@@ -84,7 +112,12 @@ test('enemy configs define 4 regular archetypes + mini_boss + final_boss and 180
   assertEqual(ENEMY_TYPES.acolyte.behavior, 'ranged');
   assertEqual(ENEMY_TYPES.charger.behavior, 'charger');
   assertEqual(ENEMY_TYPES.mini_boss.tier, 'miniboss');
+  assertEqual(ENEMY_TYPES.mini_boss.hp, 750);
   assertEqual(ENEMY_TYPES.final_boss.tier, 'boss');
+  assertEqual(ENEMY_TYPES.final_boss.hp, 2100);
+  assertEqual(WAVE_PHASES[2].interval, 0.78);
+  assertEqual(BOSS_ESCORT_WAVE.interval, 1.85);
+  assertEqual(BOSS_ESCORT_WAVE.maxNormalEnemies, 28);
   assertEqual(MATCH_DURATION, 180);
   assertEqual(MINI_BOSS_TIME, 90);
   assertEqual(FINAL_BOSS_TIME, 150);

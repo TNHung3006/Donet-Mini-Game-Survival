@@ -70,7 +70,7 @@ export const ENEMY_TYPES = {
     behavior: 'miniboss',
     flying: false,
     radius: 30,
-    hp: 620,
+    hp: 750,
     speed: 98,
     damage: 24,
     exp: 0, // drops Mini-Boss Chest instead
@@ -83,7 +83,7 @@ export const ENEMY_TYPES = {
     behavior: 'boss',
     flying: false,
     radius: 40,
-    hp: 1950,
+    hp: 2100,
     speed: 92,
     damage: 30,
     ringCount: 12,
@@ -102,6 +102,14 @@ export const ENEMY_TYPES = {
 export const WAVE_PHASES = [
   { start: 0, end: 45, interval: 1.05, batchMin: 1, batchMax: 2, weights: { bat: 0.6, zombie: 0.4 } },
   { start: 45, end: 90, interval: 0.85, batchMin: 2, batchMax: 3, weights: { bat: 0.42, zombie: 0.36, acolyte: 0.22 } },
-  { start: 90, end: 150, interval: 0.68, batchMin: 2, batchMax: 4, weights: { bat: 0.3, zombie: 0.28, acolyte: 0.22, charger: 0.2 } },
-  { start: 150, end: 180, interval: 0.55, batchMin: 3, batchMax: 5, weights: { bat: 0.3, zombie: 0.25, acolyte: 0.23, charger: 0.22 } }
+  { start: 90, end: 150, interval: 0.78, batchMin: 2, batchMax: 4, weights: { bat: 0.3, zombie: 0.28, acolyte: 0.22, charger: 0.2 } },
+  { start: 150, end: 180, interval: 0.65, batchMin: 2, batchMax: 4, weights: { bat: 0.3, zombie: 0.25, acolyte: 0.23, charger: 0.22 } }
 ];
+
+export const BOSS_ESCORT_WAVE = {
+  interval: 1.85,
+  batchMin: 1,
+  batchMax: 2,
+  maxNormalEnemies: 28,
+  weights: { bat: 0.35, zombie: 0.25, acolyte: 0.2, charger: 0.2 }
+};
