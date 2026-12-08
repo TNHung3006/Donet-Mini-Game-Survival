@@ -30,10 +30,11 @@ export class CombatSystem {
     const ft = this.ctx.damageTexts.acquireOrRecycleOldest();
     const ox = (Math.random() - 0.5) * 18;
     const oy = -14 + (Math.random() - 0.5) * 8;
+    const label = typeof amount === 'number' ? `${Math.round(amount)}` : String(amount);
     ft.reset(
       x + ox,
       y + oy,
-      `${Math.round(amount)}`,
+      label,
       color || (isHeavy ? '#fde047' : '#ffffff'),
       isHeavy ? 1.28 : 0.96,
       isHeavy ? 0.8 : 0.58
@@ -353,8 +354,7 @@ export class CombatSystem {
             const healAmt = Math.round(player.maxHp * 0.3);
             player.heal(healAmt);
             this.spawnDamageText(player.x, player.y - 28, 'RƯƠNG KHO BÁU!', true, '#fde047');
-            const levels = Math.max(1, player.gainExp(player.nextLevelExp - player.exp));
-            player.lastLevelHeal = 0;
+            const levels = Math.max(1, player.gainExp(player.nextLevelExp - player.exp, false));
             audio.play('levelup');
             if (onLevelUpQueued) onLevelUpQueued(levels);
           } else {

@@ -119,7 +119,7 @@ export class Player {
     this.hp = Math.min(this.maxHp, this.hp + amount);
   }
 
-  gainExp(amount) {
+  gainExp(amount, grantLevelHeal = true) {
     this.exp += amount;
     let levelsGained = 0;
     while (this.exp >= this.nextLevelExp) {
@@ -129,7 +129,7 @@ export class Player {
       this.nextLevelExp = Math.round(60 + (this.level - 1) * 38 + Math.pow(this.level - 1, 1.35) * 8);
     }
     this.lastLevelHeal = 0;
-    if (levelsGained > 0 && this.hp > 0) {
+    if (grantLevelHeal && levelsGained > 0 && this.hp > 0) {
       const prevHp = this.hp;
       this.heal(Math.round(this.maxHp * 0.12) * levelsGained);
       this.lastLevelHeal = Math.round(this.hp - prevHp);

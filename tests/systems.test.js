@@ -242,4 +242,42 @@ test('WaveDirector spawns unscaled Boss HP and throttles normal enemies to <= 28
   const countBefore = ctx.enemies.activeCount;
   for (let i = 0; i < 40; i++) director.update(0.1); // 4s elapsed while >28 normal enemies exist
   assertEqual(ctx.enemies.activeCount, countBefore, 'no new normal enemies spawned while >= 28 normal enemies active');
+
+  // Reduce normal enemies to 27 (while Mini-Boss + Final Boss are also active => 29 total)
+  let removed = 0;
+  ctx.enemies.forEachActive((e) => {
+    if (e.tier === 'normal' && removed < 3) {
+      ctx.enemies.release(e);
+      removed++;
+    }
+  });
+  assertEqual(director._countNormalEnemies(), 27, '27 normal enemies remain');
+  director.spawnTimer = 0.01;
+  director.update(0.05);
+  assertEqual(director._countNormalEnemies(), 28, 'escort resumes and caps normal count at 28 excluding bosses');
+});
+
+test('regression: floating text renders string labels without NaN and Mini-Boss chest heals exactly 30% maxHp', () => {
+  const ctx = makeContext('gunner');
+  ctx.gameMap.obstacles = [];
+  const combat = new CombatSystem(ctx);
+
+  combat.spawnDamageText(100, 100, 42.6);
+  combat.spawnDamageText(100, 100, '+15 HP', false, '#4ade80');
+  combat.spawnDamageText(100, 100, 'RƯƠNG KHO BÁU!', true, '#fde047');
+
+  const texts = [];
+  ctx.damageTexts.forEachActive((ft) => texts.push(ft.text));
+  assert(texts.includes('43'), 'numeric damage rounded cleanly');
+  assert(texts.includes('+15 HP'), 'string heal text preserved (not NaN)');
+  assert(texts.includes('RƯƠNG KHO BÁU!'), 'chest text preserved (not NaN)');
+  assert(!texts.includes('NaN'), 'no NaN floating text emitted');
+
+  // Mini-Boss chest should heal 30% maxHp total (no extra 12% level-up double-heal)
+  ctx.player.hp = 40;
+  const chest = ctx.gems.acquire();
+  chest.reset(ctx.player.x, ctx.player.y, 0, 'chest');
+  combat.update(0.01);
+  assertEqual(ctx.player.level, 2, 'chest grants 1 level');
+  assertEqual(ctx.player.hp, 40 + Math.round(ctx.player.maxHp * 0.3), 'chest heals 30% maxHp without double-healing');
 });
