@@ -15,6 +15,8 @@ export class SkillSystem {
     };
     this.activeOrbs = [];
     this.arrowRainZones = [];
+    this.gravityWells = [];
+    this.pendingWhirlwinds = [];
     this.frostAuraState = null;
     this._queryBuf = [];
     this._chainVisited = new Set();
@@ -30,19 +32,78 @@ export class SkillSystem {
     this.timers.boomerang_blades = 0.9;
     this.activeOrbs.length = 0;
     this.arrowRainZones.length = 0;
+    this.gravityWells.length = 0;
+    this.pendingWhirlwinds.length = 0;
     this.frostAuraState = null;
   }
 
-  addArrowRain(x, y, radius, duration, damagePerTick) {
+  addGravityWell(x, y, skillCfg, baseDamage) {
+    this.gravityWells.push({
+      x,
+      y,
+      radius: skillCfg.radius,
+      pullRadius: skillCfg.pullRadius,
+      pullSpeed: skillCfg.pullSpeed,
+      slowFactor: skillCfg.slowFactor,
+      life: skillCfg.duration,
+      maxLife: skillCfg.duration,
+      tickTimer: 0.15,
+      tickInterval: skillCfg.tickInterval,
+      tickDamage: baseDamage * skillCfg.tickDamageMult,
+      detonateRadius: skillCfg.detonateRadius,
+      detonateDamage: baseDamage * skillCfg.detonateDamageMult,
+      detonateKnockback: skillCfg.detonateKnockback
+    });
+    this.ctx.audio.play('gravity_well');
+    this.combat.spawnParticleBurst(x, y, '#c084fc', 10, 120);
+  }
+
+  addPinningVolley(x, y, skillCfg, baseDamage) {
+    const { grid, vfx, audio, camera } = this.ctx;
     this.arrowRainZones.push({
       x,
       y,
+      radius: skillCfg.rainRadius,
+      life: skillCfg.rainDuration,
+      maxLife: skillCfg.rainDuration,
+      tickTimer: skillCfg.tickInterval,
+      tickInterval: skillCfg.tickInterval,
+      damage: baseDamage * skillCfg.tickDamageMult,
+      slowFactor: skillCfg.slowFactor,
+      slowDuration: skillCfg.slowDuration
+    });
+
+    // Opening volley: root normal enemies + immediate burst damage + slow
+    grid.queryCircle(x, y, skillCfg.rainRadius, this._queryBuf);
+    const openDmg = baseDamage * skillCfg.initialDamageMult;
+    for (let i = 0; i < this._queryBuf.length; i++) {
+      const e = this._queryBuf[i];
+      if (!e.active) continue;
+      e.applyRoot(skillCfg.rootDuration);
+      e.applySlow(skillCfg.slowFactor, skillCfg.slowDuration);
+      this.combat.damageEnemy(e, openDmg, 0, 0, true, '#34d399');
+    }
+    vfx.emit({ kind: 'arrow_rain_pin', x, y, radius: skillCfg.rainRadius, life: 0.28, color: '#34d399', isOpening: true });
+    camera.addShake(4, 0.14);
+    audio.play('arrow_rain');
+  }
+
+  triggerWhirlwindCharge(skillCfg, baseDamage, meleeRangeBonus = 0) {
+    const { player } = this.ctx;
+    const radius = skillCfg.whirlRadius + meleeRangeBonus * 0.65;
+    this.combat.triggerWhirlwind(
+      player.x,
+      player.y,
       radius,
-      life: duration,
-      maxLife: duration,
-      tickTimer: 0,
-      tickInterval: 0.2,
-      damage: damagePerTick
+      baseDamage * skillCfg.pulse1DamageMult,
+      skillCfg.pulse1Knockback,
+      0
+    );
+    this.pendingWhirlwinds.push({
+      timer: skillCfg.pulse2Delay,
+      radius,
+      damage: baseDamage * skillCfg.pulse2DamageMult,
+      knockback: skillCfg.pulse2Knockback
     });
   }
 
@@ -219,7 +280,7 @@ export class SkillSystem {
       }
     }
 
-    // 7. Crossbowman Arrow Rain active zones
+    // 7. Crossbowman Pinning Arrow Rain active zones
     for (let i = this.arrowRainZones.length - 1; i >= 0; i--) {
       const zone = this.arrowRainZones[i];
       zone.life -= dt;
@@ -229,12 +290,78 @@ export class SkillSystem {
         grid.queryCircle(zone.x, zone.y, zone.radius, this._queryBuf);
         for (let j = 0; j < this._queryBuf.length; j++) {
           const e = this._queryBuf[j];
+          if (!e.active) continue;
+          if (zone.slowFactor) {
+            e.applySlow(zone.slowFactor, zone.slowDuration || 0.55);
+          }
           this.combat.damageEnemy(e, zone.damage, 0, 0, false, '#4ade80');
         }
-        vfx.emit({ kind: 'arrow_rain_tick', x: zone.x, y: zone.y, radius: zone.radius, life: 0.22, color: '#4ade80' });
+        vfx.emit({ kind: 'arrow_rain_pin', x: zone.x, y: zone.y, radius: zone.radius, life: 0.22, color: '#4ade80', isOpening: false });
       }
       if (zone.life <= 0) {
         this.arrowRainZones.splice(i, 1);
+      }
+    }
+
+    // 8. Mage Gravity Well active zones (pull + slow + periodic tick + final detonation)
+    const { gameMap, camera } = this.ctx;
+    for (let i = this.gravityWells.length - 1; i >= 0; i--) {
+      const well = this.gravityWells[i];
+      well.life -= dt;
+      well.tickTimer -= dt;
+
+      grid.queryCircle(well.x, well.y, well.pullRadius, this._queryBuf);
+      for (let j = 0; j < this._queryBuf.length; j++) {
+        const e = this._queryBuf[j];
+        if (!e.active) continue;
+        e.applyPull(well.x, well.y, well.pullSpeed, dt, gameMap);
+        e.applySlow(well.slowFactor, 0.4);
+      }
+
+      if (well.tickTimer <= 0 && well.life > 0) {
+        well.tickTimer = well.tickInterval;
+        grid.queryCircle(well.x, well.y, well.radius, this._queryBuf);
+        for (let j = 0; j < this._queryBuf.length; j++) {
+          const e = this._queryBuf[j];
+          if (!e.active) continue;
+          this.combat.damageEnemy(e, well.tickDamage, 0, 0, false, '#e879f9');
+        }
+      }
+
+      if (well.life <= 0) {
+        grid.queryCircle(well.x, well.y, well.detonateRadius, this._queryBuf);
+        for (let j = 0; j < this._queryBuf.length; j++) {
+          const e = this._queryBuf[j];
+          if (!e.active) continue;
+          const dx = e.x - well.x;
+          const dy = e.y - well.y;
+          const len = Math.hypot(dx, dy) || 1;
+          this.combat.damageEnemy(
+            e,
+            well.detonateDamage,
+            (dx / len) * well.detonateKnockback,
+            (dy / len) * well.detonateKnockback,
+            true,
+            '#f0abfc'
+          );
+        }
+        vfx.emit({ kind: 'gravity_detonate', x: well.x, y: well.y, radius: well.detonateRadius, life: 0.42, color: '#e879f9' });
+        this.combat.spawnParticleBurst(well.x, well.y, '#f0abfc', 18, 220);
+        camera.addShake(8, 0.22);
+        audio.play('gravity_explode');
+        this.gravityWells.splice(i, 1);
+      }
+    }
+
+    // 9. Warrior delayed 2nd whirlwind pulse
+    for (let i = this.pendingWhirlwinds.length - 1; i >= 0; i--) {
+      const pw = this.pendingWhirlwinds[i];
+      pw.timer -= dt;
+      if (pw.timer <= 0) {
+        if (player.hp > 0) {
+          this.combat.triggerWhirlwind(player.x, player.y, pw.radius, pw.damage, pw.knockback, 1);
+        }
+        this.pendingWhirlwinds.splice(i, 1);
       }
     }
   }
@@ -243,6 +370,7 @@ export class SkillSystem {
     return {
       orbs: this.activeOrbs,
       activeZones: this.arrowRainZones,
+      gravityWells: this.gravityWells,
       frostAura: this.frostAuraState
     };
   }

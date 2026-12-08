@@ -127,3 +127,119 @@ test('regression: piercing splash projectile does not corrupt _queryBuf and homi
   const nearestLiving = ctx.grid.queryNearest(425, 500, 460, (e) => e.active);
   assert(nearestLiving && nearestLiving.active, 'predicate skips inactive enemy');
 });
+
+test('CombatSystem triggerShockwave knocks back and slows nearby enemies, and uses Projectile.knockback', () => {
+  const ctx = makeContext('gunner');
+  ctx.gameMap.obstacles = [];
+  const combat = new CombatSystem(ctx);
+  const e = ctx.enemies.acquire();
+  e.reset('zombie', 490, 500, 1, 1);
+  ctx.grid.insert(e, e.x, e.y, e.radius);
+
+  combat.triggerShockwave(420, 500, 205, 45, 460, 0.35, 1.2);
+  assert(e.hp < e.maxHp, 'shockwave dealt damage');
+  assert(e.knockVx > 300, `shockwave knocked enemy outward (knockVx=${e.knockVx})`);
+  assert(e.slowTimer >= 1.1, 'shockwave applied brief slow');
+  assert(ctx.events.some((ev) => ev.kind === 'shockwave'), 'emitted shockwave VFX');
+
+  const e2 = ctx.enemies.acquire();
+  e2.reset('zombie', 460, 500, 1, 1);
+  ctx.grid.insert(e2, e2.x, e2.y, e2.radius);
+  combat.spawnProjectile({ x: 455, y: 500, vx: 300, vy: 0, damage: 10, radius: 10, knockback: 220, owner: 'player', kind: 'heavy_bullet' });
+  combat.update(0.01);
+  assert(e2.knockVx >= 200, `heavy projectile applied 220 knockback (got ${e2.knockVx})`);
+});
+
+test('SkillSystem Gravity Well pulls, slows, ticks, and detonates; Pinning Volley roots immediately and slows on ticks', () => {
+  const ctx = makeContext('mage');
+  ctx.gameMap.obstacles = [];
+  const combat = new CombatSystem(ctx);
+  const skills = new SkillSystem(ctx, combat);
+
+  const e = ctx.enemies.acquire();
+  e.reset('zombie', 620, 500, 1, 1);
+  e.hp = 500; e.maxHp = 500;
+  ctx.grid.insert(e, e.x, e.y, e.radius);
+
+  skills.addGravityWell(500, 500, {
+    duration: 0.6, radius: 175, pullRadius: 205, pullSpeed: 195,
+    slowFactor: 0.55, tickInterval: 0.3, tickDamageMult: 0.42,
+    detonateRadius: 205, detonateDamageMult: 2.2, detonateKnockback: 220
+  }, 50);
+
+  for (let i = 0; i < 10; i++) {
+    combat.rebuildSpatialGrid();
+    skills.update(0.05);
+  }
+  assert(e.x < 570, `gravity well pulled enemy inward (x=${e.x})`);
+  assert(e.slowFactor < 0.6, 'gravity well slowed enemy');
+  const hpBeforeDetonate = e.hp;
+  for (let i = 0; i < 4; i++) {
+    combat.rebuildSpatialGrid();
+    skills.update(0.05);
+  }
+  assert(e.hp < hpBeforeDetonate - 80, 'gravity well detonated for burst damage on expiry');
+  assert(ctx.events.some((ev) => ev.kind === 'gravity_detonate'), 'emitted detonation VFX');
+
+  // Pinning Volley opening root + ongoing slow
+  const e2 = ctx.enemies.acquire();
+  e2.reset('zombie', 520, 500, 1, 1);
+  e2.hp = 500; e2.maxHp = 500;
+  combat.rebuildSpatialGrid();
+  skills.addPinningVolley(500, 500, {
+    rainDuration: 0.6, rainRadius: 175, rootDuration: 0.65,
+    initialDamageMult: 0.9, tickInterval: 0.2, tickDamageMult: 0.65,
+    slowFactor: 0.6, slowDuration: 0.55
+  }, 40);
+  assert(e2.rootTimer >= 0.6, 'opening volley rooted enemy');
+  assert(e2.hp < 500, 'opening volley dealt immediate damage');
+  skills.update(0.22);
+  assert(e2.slowFactor <= 0.45, 'subsequent tick applied heavy 60% slow');
+});
+
+test('SkillSystem Warrior 2-pulse whirlwind fires pulse 2 at new position and aborts if player dies', () => {
+  const ctx = makeContext('warrior');
+  ctx.gameMap.obstacles = [];
+  const combat = new CombatSystem(ctx);
+  const skills = new SkillSystem(ctx, combat);
+  const cfg = { whirlRadius: 185, pulse1DamageMult: 1.35, pulse1Knockback: 340, pulse2Delay: 0.22, pulse2DamageMult: 1.45, pulse2Knockback: 380 };
+
+  skills.triggerWhirlwindCharge(cfg, 50, 0);
+  assertEqual(ctx.events.filter((e) => e.kind === 'whirlwind_fire').length, 1);
+  ctx.player.x = 540;
+  skills.update(0.25);
+  const fires = ctx.events.filter((e) => e.kind === 'whirlwind_fire');
+  assertEqual(fires.length, 2, 'pulse 2 fired after delay');
+  assertEqual(fires[1].x, 540, 'pulse 2 centered at post-dash player position');
+
+  // Abort pulse 2 if player dies mid-dash
+  ctx.events.length = 0;
+  skills.triggerWhirlwindCharge(cfg, 50, 0);
+  ctx.player.hp = 0;
+  skills.update(0.25);
+  assertEqual(ctx.events.filter((e) => e.kind === 'whirlwind_fire').length, 1, 'pulse 2 suppressed after player death');
+});
+
+test('WaveDirector spawns unscaled Boss HP and throttles normal enemies to <= 28 while Final Boss is alive', () => {
+  const ctx = makeContext('gunner');
+  ctx.gameMap.obstacles = [];
+  const director = new WaveDirector(ctx);
+
+  director.elapsed = 89.95;
+  director.update(0.1);
+  let mb = null;
+  ctx.enemies.forEachActive((e) => { if (e.tier === 'miniboss') mb = e; });
+  assertEqual(mb.maxHp, 750, 'Mini-Boss spawns with fixed 750 HP');
+
+  // Pre-fill 30 normal enemies before Final Boss spawns
+  for (let i = 0; i < 30; i++) {
+    const e = ctx.enemies.acquire();
+    if (e) e.reset('bat', 900 + i * 10, 900, 1, 1);
+  }
+  director.elapsed = 149.95;
+  director.update(0.1);
+  assertEqual(director.finalBossRef.maxHp, 2100, 'Final Boss spawns with fixed 2100 HP');
+  const countBefore = ctx.enemies.activeCount;
+  for (let i = 0; i < 40; i++) director.update(0.1); // 4s elapsed while >28 normal enemies exist
+  assertEqual(ctx.enemies.activeCount, countBefore, 'no new normal enemies spawned while >= 28 normal enemies active');
+});

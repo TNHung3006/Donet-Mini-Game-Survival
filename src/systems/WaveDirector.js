@@ -2,7 +2,8 @@ import {
   MATCH_DURATION,
   MINI_BOSS_TIME,
   FINAL_BOSS_TIME,
-  WAVE_PHASES
+  WAVE_PHASES,
+  BOSS_ESCORT_WAVE
 } from '../config/enemies.js';
 
 export class WaveDirector {
@@ -80,12 +81,22 @@ export class WaveDirector {
     }
     if (!enemy) return null;
 
-    const difficulty = 1 + (this.elapsed / MATCH_DURATION) * 1.15;
+    const hpScale = isBoss ? 1 : (1 + (this.elapsed / MATCH_DURATION) * 0.9);
+    const dmgScale = isBoss ? 1 : (1 + (this.elapsed / MATCH_DURATION) * 0.45);
     const isFlying = typeId === 'bat';
     const radius = typeId === 'final_boss' ? 40 : (typeId === 'mini_boss' ? 30 : 18);
     const pos = this._findSpawnPosition(isFlying, radius);
-    enemy.reset(typeId, pos.x, pos.y, difficulty, 1 + (this.elapsed / MATCH_DURATION) * 0.45);
+    enemy.reset(typeId, pos.x, pos.y, hpScale, dmgScale);
     return enemy;
+  }
+
+  _countNormalEnemies() {
+    const { enemies } = this.ctx;
+    let count = 0;
+    for (let i = 0; i < enemies.activeCount; i++) {
+      if (enemies.items[i].tier === 'normal') count++;
+    }
+    return count;
   }
 
   update(dt) {
@@ -119,12 +130,17 @@ export class WaveDirector {
       }
     }
 
-    // Regular waves
-    const phase = this._getCurrentPhase();
+    // Regular waves (throttled escort cadence while Final Boss is alive)
+    const bossAlive = Boolean(this.finalBossSpawned && this.finalBossRef && this.finalBossRef.active);
+    const phase = bossAlive ? BOSS_ESCORT_WAVE : this._getCurrentPhase();
     this.spawnTimer -= dt;
     if (this.spawnTimer <= 0) {
       this.spawnTimer = phase.interval;
-      const count = phase.batchMin + Math.floor(Math.random() * (phase.batchMax - phase.batchMin + 1));
+      let count = phase.batchMin + Math.floor(Math.random() * (phase.batchMax - phase.batchMin + 1));
+      if (bossAlive) {
+        const room = Math.max(0, BOSS_ESCORT_WAVE.maxNormalEnemies - this._countNormalEnemies());
+        count = Math.min(count, room);
+      }
       for (let i = 0; i < count; i++) {
         const typeId = this._pickType(phase.weights);
         this._spawnEnemy(typeId);

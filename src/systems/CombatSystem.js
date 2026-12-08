@@ -72,9 +72,9 @@ export class CombatSystem {
       this._spawnPickup(ex, ey, expValue, 'gem');
     } else {
       this._spawnPickup(ex, ey, expValue, 'gem');
-      // 3.5% rare health potion drop
-      if (Math.random() < 0.035) {
-        this._spawnPickup(ex + 12, ey - 8, 25, 'potion');
+      // 5% rare health potion drop (+35 HP)
+      if (Math.random() < 0.05) {
+        this._spawnPickup(ex + 12, ey - 8, 35, 'potion');
       }
     }
     audio.play('hit');
@@ -207,35 +207,39 @@ export class CombatSystem {
     audio.play(weapon.kind === 'orb' ? 'magic' : (weapon.kind === 'bolt' ? 'crossbow' : 'shoot'));
   }
 
-  triggerWhirlwind(x, y, radius, damage) {
+  triggerShockwave(x, y, radius, damage, knockback = 460, slowFactor = 0.35, slowDuration = 1.2) {
     const { grid, vfx, camera, audio } = this.ctx;
     grid.queryCircle(x, y, radius, this._queryBuf);
     for (let i = 0; i < this._queryBuf.length; i++) {
       const e = this._queryBuf[i];
+      if (!e.active) continue;
       const dx = e.x - x;
       const dy = e.y - y;
       const len = Math.hypot(dx, dy) || 1;
-      this.damageEnemy(e, damage, (dx / len) * 320, (dy / len) * 320, true, '#fb923c');
+      e.applySlow(slowFactor, slowDuration);
+      this.damageEnemy(e, damage, (dx / len) * knockback, (dy / len) * knockback, true, '#38bdf8');
     }
-    vfx.emit({ kind: 'whirlwind', x, y, radius, life: 0.35, color: '#fb923c' });
+    vfx.emit({ kind: 'shockwave', x, y, radius, life: 0.38, color: '#38bdf8' });
+    this.spawnParticleBurst(x, y, '#7dd3fc', 16, 240);
     camera.addShake(7, 0.2);
-    audio.play('active');
+    audio.play('shockwave');
   }
 
-  triggerBlinkNova(ox, oy, nx, ny, radius, damage, slowFactor, slowDuration) {
+  triggerWhirlwind(x, y, radius, damage, knockback = 340, pulseIndex = 0) {
     const { grid, vfx, camera, audio } = this.ctx;
-    grid.queryCircle(nx, ny, radius, this._queryBuf);
+    grid.queryCircle(x, y, radius, this._queryBuf);
     for (let i = 0; i < this._queryBuf.length; i++) {
       const e = this._queryBuf[i];
-      e.applySlow(slowFactor, slowDuration);
-      const dx = e.x - nx;
-      const dy = e.y - ny;
+      if (!e.active) continue;
+      const dx = e.x - x;
+      const dy = e.y - y;
       const len = Math.hypot(dx, dy) || 1;
-      this.damageEnemy(e, damage, (dx / len) * 190, (dy / len) * 190, true, '#e879f9');
+      this.damageEnemy(e, damage, (dx / len) * knockback, (dy / len) * knockback, true, '#fb923c');
     }
-    vfx.emit({ kind: 'blink_nova', x: nx, y: ny, fromX: ox, fromY: oy, radius, life: 0.42, color: '#c084fc' });
-    camera.addShake(6, 0.18);
-    audio.play('active');
+    vfx.emit({ kind: 'whirlwind_fire', x, y, radius, pulseIndex, life: 0.34, color: '#fb923c' });
+    this.spawnParticleBurst(x, y, '#fbbf24', 12, 220);
+    camera.addShake(pulseIndex === 0 ? 7 : 8, 0.2);
+    audio.play('whirlwind');
   }
 
   rebuildSpatialGrid() {
@@ -307,7 +311,8 @@ export class CombatSystem {
         if (!enemy.active || proj.hasHit(enemy.uid)) continue;
 
         const spd = proj.speed || 1;
-        this.damageEnemy(enemy, proj.damage, (proj.vx / spd) * 70, (proj.vy / spd) * 70, false);
+        const kb = proj.knockback ?? 70;
+        this.damageEnemy(enemy, proj.damage, (proj.vx / spd) * kb, (proj.vy / spd) * kb, false);
 
         if (proj.splashRadius > 0) {
           this._explodeSplash(proj.x, proj.y, proj.splashRadius, proj.damage * 0.65, proj.color, enemy.uid);
@@ -349,10 +354,15 @@ export class CombatSystem {
             player.heal(healAmt);
             this.spawnDamageText(player.x, player.y - 28, 'RƯƠNG KHO BÁU!', true, '#fde047');
             const levels = Math.max(1, player.gainExp(player.nextLevelExp - player.exp));
+            player.lastLevelHeal = 0;
             audio.play('levelup');
             if (onLevelUpQueued) onLevelUpQueued(levels);
           } else {
             const levels = player.gainExp(g.value);
+            if (levels > 0 && player.lastLevelHeal > 0) {
+              this.spawnDamageText(player.x, player.y - 26, `+${player.lastLevelHeal} HP`, false, '#4ade80');
+              player.lastLevelHeal = 0;
+            }
             audio.play('gem');
             if (levels > 0 && onLevelUpQueued) {
               onLevelUpQueued(levels);
