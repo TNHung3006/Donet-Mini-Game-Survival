@@ -1,0 +1,30 @@
+# Dependencies & Lock files
+node_modules/
+package-lock.json
+pnpm-lock.yaml
+yarn.lock
+bun.lock
+bun.lockb
+packages.lock.json
+*.lock
+
+# Build outputs (.NET, JS/TS, generic)
+bin/
+obj/
+dist/
+build/
+out/
+coverage/
+
+# Version control & IDE/tooling metadata
+.git/
+.vs/
+.vscode/
+.superpowers/
+
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/

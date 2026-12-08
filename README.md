@@ -51,33 +51,33 @@ Dự án dùng ES Modules thuần không cần bước build — chỉ cần t�
 
 | Nhân vật | Chỉ số gốc | Vũ khí chính (Tự động) | Kỹ năng chủ động (`Space`) |
 |---|---|---|---|
-| **Xạ Thủ *(Gunner)*** | HP `110` • Tốc `245` • Giáp `5%` | **Súng Năng Lượng:** Bắn nhanh vào mục tiêu thoáng tầm nhìn gần nhất. | **Lăn Né Xả Đạn (6s):** Lướt né kèm bất tử ngắn (`0.28s`) và bắn quạt 7 viên đạn tỏa phía trước. |
-| **Chiến Binh *(Warrior)*** | HP `150` • Tốc `225` • Giáp `15%` | **Trọng Kiếm:** Chém vòng cung `130°` rộng kèm hiệu ứng vệt kiếm và đẩy lùi quái. | **Xoáy Kiếm Xung Kích (7s):** Lao ngắn tới trước, chém xoáy `360°` rực lửa đẩy văng toàn bộ quái quanh người + tạo khiên giảm sát thương ngắn. |
-| **Pháp Sư *(Mage)*** | HP `90` • Tốc `235` • Giáp `0%` | **Cầu Ma Thuật:** Bắn cầu năng lượng tím nổ lan diện rộng khi chạm mục tiêu. | **Dịch Chuyển Bùng Nổ (8s):** Dịch chuyển tức thời theo hướng di chuyển (tự dừng an toàn trước vật cản) và nổ vòng ma thuật làm chậm quái. |
-| **Thợ Săn *(Crossbowman)*** | HP `100` • Tốc `265` • Giáp `5%` | **Nỏ Liên Thanh:** Bắn tên tốc độ cực cao có sẵn khả năng xuyên qua 1 kẻ địch. | **Mưa Tên Liên Hoàn (6.5s):** Tăng tốc chạy ngắn và trút mưa tên ánh sáng xuống cụm quái gần nhất trong `1.2s`. |
+| **Xạ Thủ *(Gunner)*** | HP `125` • Tốc `250` • Giáp `5%` | **Súng Năng Lượng:** Bắn nhanh vào mục tiêu thoáng tầm nhìn gần nhất. | **Sóng Xung Kích Áp Chế (6s):** Bất tử ngắn (`0.2s`), nổ sóng xung kích `360°` hất văng & làm chậm quái áp sát, đồng thời bắn quạt 9 viên đạn xung kích đẩy lùi mạnh. |
+| **Chiến Binh *(Warrior)*** | HP `170` • Tốc `232` • Giáp `15%` | **Trọng Kiếm:** Chém vòng cung `135°` rộng kèm hiệu ứng vệt kiếm và đẩy lùi quái. | **Xoáy Kiếm Hỏa Long (6.8s):** Lao ngắn tới trước, tung xoáy kiếm lửa `360°` **2 nhịp liên tiếp** đẩy văng toàn bộ quái quanh người + khiên giảm sát thương `2.0s`. |
+| **Pháp Sư *(Mage)*** | HP `115` • Tốc `240` • Giáp `5%` | **Cầu Ma Thuật:** Bắn cầu năng lượng tím nổ lan diện rộng (`88px`) khi chạm mục tiêu. | **Xoáy Trọng Lực (7.5s):** Triệu hồi hố đen ma thuật ở tầm xa (`2.4s`) hút gom, làm chậm nặng (`55%`) & rút máu quái rồi kích nổ diện rộng cực mạnh. |
+| **Thợ Săn *(Crossbowman)*** | HP `115` • Tốc `270` • Giáp `5%` | **Nỏ Liên Thanh:** Bắn tên tốc độ cực cao có sẵn khả năng xuyên qua 1 kẻ địch. | **Mưa Tên Ghim Chân (6.5s):** Tăng tốc chạy thả diều (`1.8s`) và trút mưa tên khóa chân (`root 0.65s`), làm chậm nặng (`60%`) cụm quái ở tầm xa. |
 
 ---
 
 ## Hệ Thống Kỹ Năng & Nâng Cấp Khi Lên Cấp
 
-Mỗi khi lên cấp, trận đấu tạm dừng và hiển thị **3 thẻ ngẫu nhiên không trùng lặp**:
+Mỗi khi lên cấp, nhân vật **hồi ngay `12%` máu tối đa**, trận đấu tạm dừng và hiển thị **3 thẻ ngẫu nhiên không trùng lặp**:
 
 ### 6 Kỹ năng phụ Roguelike *(Tối đa Lv.5 mỗi loại • Mang tối đa 4 kỹ năng đồng thời)*
-1. **Cầu Năng Lượng Xoay:** Các quả cầu phát sáng quay liên tục quanh nhân vật cắt xuyên quái chạm phải.
+1. **Cầu Năng Lượng Xoay:** Các quả cầu phát sáng quay nhanh quanh nhân vật cắt xuyên quái chạm phải.
 2. **Sét Liên Hoàn:** Định kỳ phóng tia sét sáng chói nhảy chuỗi qua nhiều mục tiêu lân cận.
 3. **Vòng Lửa Địa Ngục:** Phát sóng xung kích lửa lan rộng thiêu đốt và đẩy lùi quái xung quanh.
-4. **Vòng Băng Giá:** Trường băng phát sáng quanh người làm chậm quái `35% – 55%` và gây sát thương lạnh theo nhịp.
+4. **Vòng Băng Giá:** Trường băng phát sáng quanh người làm chậm quái `40% – 60%` và gây sát thương lạnh theo nhịp.
 5. **Sao Băng Tầm Nhiệt:** Phóng các tia sao uốn cong tự động truy đuổi kẻ địch.
 6. **Lưỡi Dao Gió:** Ném lưỡi dao xoáy bay xuyên quái rồi quay ngược trở lại phía nhân vật.
 
 ### 7 Nâng cấp Vũ khí chính & Chỉ số
-- **Cường Hóa Sát Thương** (`+20%` sát thương chung)
-- **Tăng Tốc Độ Đánh** (`-14%` thời gian hồi vũ khí chính)
-- **Đa Tia / Mở Rộng Nhát Chém** (`+1` đạn/tên cho lớp tầm xa; `+tầm & góc quét` cho Chiến Binh)
+- **Cường Hóa Sát Thương** (`+25%` sát thương chung)
+- **Tăng Tốc Độ Đánh** (`-16%` thời gian hồi vũ khí chính)
+- **Đa Tia / Mở Rộng Nhát Chém** (`+1` đạn/tên cho lớp tầm xa; `+28px tầm & +22° góc quét` cho Chiến Binh)
 - **Giày Thần Tốc** (`+26` tốc độ di chuyển)
-- **Sinh Lực Dồi Dào** (`+30` máu tối đa & hồi ngay `35` máu)
+- **Sinh Lực Dồi Dào** (`+35` máu tối đa & hồi ngay `45` máu)
 - **Giáp Cường Hóa** (`+10%` giảm sát thương, giới hạn trần `65%`)
-- **Nam Châm Hút Ngọc** (`+45px` phạm vi hút ngọc kinh nghiệm)
+- **Nam Châm Hút Ngọc** (`+55px` phạm vi hút ngọc kinh nghiệm)
 
 ---
 
@@ -103,7 +103,7 @@ Mỗi ván đấu tự động quay ngẫu nhiên 1 trong 3 bản đồ rộng `
   - *Pháp Sư Xương:* Giữ tầm trung và bắn đạn năng lượng đỏ có thể né.
   - *Quỷ Lao:* Dừng ngắn hiện đường cảnh báo đỏ rồi lao nhanh theo đường thẳng.
 - **Mốc `01:30` (giữa trận):** Xuất hiện **Mini-Boss (*Kỵ Sĩ Hắc Ám*)** — hạ gục sẽ rơi **Rương Kho Báu** (lên ngay 1 cấp + hồi `30%` máu).
-- **Mốc `02:30` (30 giây cuối):** Xuất hiện **Boss Cuối (*Chúa Tể Trăng Đỏ*)** kèm thanh máu lớn và 2 chiêu cảnh báo trước (*Vòng Đạn Xoáy* và *Xung Kích Hủy Diệt*).
+- **Mốc `02:30` (30 giây cuối):** Xuất hiện **Boss Cuối (*Chúa Tể Trăng Đỏ*)** kèm thanh máu lớn và 2 chiêu cảnh báo trước (*Vòng Đạn Xoáy* và *Xung Kích Hủy Diệt*). Khi Boss Cuối còn sống, quái nhỏ chỉ sinh thưa theo nhịp hộ tống (tối đa `28` quái thường cùng lúc) để người chơi tập trung đấu Boss.
 - **Điều kiện Chiến Thắng:** Sống sót hết **3 phút (`03:00`)** HOẶC **hạ gục Boss Cuối sớm hơn**.
 
 ---
@@ -142,6 +142,8 @@ mini-survivors/
 Chạy toàn bộ bộ kiểm thử (đơn vị, tích hợp toàn vòng đời ván chơi và kiểm thử áp lực 250 quái + 250 ngọc):
 
 ```bash
+node tests/run_tests.mjs all
+# Hoặc bằng Python 3:
 python tests/run_tests.py all
 ```
 
