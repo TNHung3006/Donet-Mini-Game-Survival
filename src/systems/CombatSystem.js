@@ -6,6 +6,8 @@ export class CombatSystem {
     this._queryBuf = [];
     this._splashBuf = [];
     this._targetBuf = [];
+    this._arcBuf = [];
+    this._arcVisited = new Set();
   }
 
   spawnParticleBurst(x, y, color, count = 7, speed = 130) {
@@ -54,7 +56,7 @@ export class CombatSystem {
   }
 
   _handleEnemyDeath(enemy) {
-    const { enemies, gems, audio, camera, stats } = this.ctx;
+    const { enemies, gems, audio, camera, stats, player } = this.ctx;
     const ex = enemy.x;
     const ey = enemy.y;
     const tier = enemy.tier;
@@ -64,6 +66,20 @@ export class CombatSystem {
     enemies.release(enemy);
     stats.kills++;
     this.spawnParticleBurst(ex, ey, color, tier === 'boss' ? 32 : (tier === 'miniboss' ? 20 : 8), tier === 'normal' ? 140 : 240);
+
+    // Warrior passive: Blood Frenzy heal on kill (with 0.25s internal cooldown)
+    if (player && player.hp > 0 && player.classId === 'warrior' && player.passiveLevel > 0 && player.lifeStealCooldown <= 0) {
+      const healAmt = [0, 2, 3, 4][player.passiveLevel] || 0;
+      if (healAmt > 0) {
+        player.lifeStealCooldown = 0.25;
+        const before = player.hp;
+        player.heal(healAmt);
+        const gained = Math.round(player.hp - before);
+        if (gained > 0) {
+          this.spawnDamageText(player.x, player.y - 24, `+${gained} HP`, false, '#fb7185');
+        }
+      }
+    }
 
     if (tier === 'miniboss') {
       camera.addShake(8, 0.25);
@@ -139,6 +155,7 @@ export class CombatSystem {
     const dirX = dx / len;
     const dirY = dy / len;
     player.attackAnimTimer = 0.2;
+    player.primaryShotCount = (player.primaryShotCount || 0) + 1;
 
     if (weapon.kind === 'melee') {
       const range = weapon.meleeRange + player.meleeRangeBonus;
@@ -205,7 +222,55 @@ export class CombatSystem {
       color: weapon.color,
       life: 0.1
     });
+
+    // Gunner passive: Arc Ammo chains cyan lightning once every 4th primary volley
+    if (player.classId === 'gunner' && player.passiveLevel > 0 && player.primaryShotCount % 4 === 0) {
+      this._triggerGunnerArcLightning(player, target);
+    }
+
     audio.play(weapon.kind === 'orb' ? 'magic' : (weapon.kind === 'bolt' ? 'crossbow' : 'shoot'));
+  }
+
+  _triggerGunnerArcLightning(player, primaryTarget) {
+    const { grid, vfx } = this.ctx;
+    const maxTargets = [0, 2, 3, 4][player.passiveLevel] || 0;
+    const dmgMult = [0, 0.55, 0.75, 1.0][player.passiveLevel] || 0;
+    if (maxTargets <= 0 || dmgMult <= 0) return;
+
+    this._arcVisited.clear();
+    const points = [{ x: player.x, y: player.y - 8 }];
+    const arcDamage = player.effectiveDamage * dmgMult;
+    let curX = player.x;
+    let curY = player.y;
+
+    for (let step = 0; step < maxTargets; step++) {
+      let next = null;
+      if (step === 0 && primaryTarget && primaryTarget.active) {
+        next = primaryTarget;
+      } else {
+        grid.queryCircle(curX, curY, 240, this._arcBuf);
+        let bestD = Infinity;
+        for (let i = 0; i < this._arcBuf.length; i++) {
+          const cand = this._arcBuf[i];
+          if (!cand.active || this._arcVisited.has(cand.uid)) continue;
+          const d = Math.hypot(cand.x - curX, cand.y - curY);
+          if (d <= 240 && d < bestD) {
+            bestD = d;
+            next = cand;
+          }
+        }
+      }
+      if (!next) break;
+      this._arcVisited.add(next.uid);
+      points.push({ x: next.x, y: next.y });
+      curX = next.x;
+      curY = next.y;
+      this.damageEnemy(next, arcDamage, 0, 0, true, '#38bdf8');
+    }
+
+    if (points.length > 1) {
+      vfx.emit({ kind: 'arc_lightning', points, life: 0.22, color: '#38bdf8' });
+    }
   }
 
   triggerShockwave(x, y, radius, damage, knockback = 460, slowFactor = 0.35, slowDuration = 1.2) {
@@ -313,7 +378,24 @@ export class CombatSystem {
 
         const spd = proj.speed || 1;
         const kb = proj.knockback ?? 70;
-        this.damageEnemy(enemy, proj.damage, (proj.vx / spd) * kb, (proj.vy / spd) * kb, false);
+        let hitDamage = proj.damage;
+        let isHeavyHit = false;
+        let textColor = null;
+
+        // Crossbowman passive: Frost Bolts slow enemies & deal heavy crit vs slowed/rooted targets
+        if (proj.kind === 'bolt' && player.classId === 'crossbowman' && player.passiveLevel > 0) {
+          const wasControlled = enemy.slowTimer > 0 || enemy.rootTimer > 0;
+          const slowAmt = [0, 0.25, 0.3, 0.35][player.passiveLevel] || 0;
+          if (wasControlled) {
+            const critBonus = [0, 0.25, 0.4, 0.6][player.passiveLevel] || 0;
+            hitDamage = proj.damage * (1 + critBonus);
+            isHeavyHit = true;
+            textColor = '#fde047';
+          }
+          enemy.applySlow(slowAmt, 1.6);
+        }
+
+        this.damageEnemy(enemy, hitDamage, (proj.vx / spd) * kb, (proj.vy / spd) * kb, isHeavyHit, textColor);
 
         if (proj.splashRadius > 0) {
           this._explodeSplash(proj.x, proj.y, proj.splashRadius, proj.damage * 0.65, proj.color, enemy.uid);
@@ -384,12 +466,15 @@ export class CombatSystem {
   }
 
   _explodeSplash(x, y, radius, damage, color, skipEnemyUid = -1) {
-    const { grid, vfx } = this.ctx;
+    const { grid, vfx, player, onSpawnBurnZone } = this.ctx;
     grid.queryCircle(x, y, radius, this._splashBuf);
     for (let i = 0; i < this._splashBuf.length; i++) {
       const e = this._splashBuf[i];
       if (!e.active || e.uid === skipEnemyUid) continue;
       this.damageEnemy(e, damage, 0, 0, false, '#f0abfc');
+    }
+    if (player && player.classId === 'mage' && player.passiveLevel > 0 && typeof onSpawnBurnZone === 'function') {
+      onSpawnBurnZone(x, y, player.passiveLevel, player.effectiveDamage);
     }
     vfx.emit({ kind: 'explosion', x, y, radius, color, life: 0.26 });
     this.spawnParticleBurst(x, y, color, 8, 150);

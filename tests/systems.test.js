@@ -1,4 +1,5 @@
 import { test, assert, assertEqual } from './harness.js';
+import { computeHeroMetaMods } from '../src/config/metaUpgrades.js';
 import { CombatSystem } from '../src/systems/CombatSystem.js';
 import { SkillSystem } from '../src/systems/SkillSystem.js';
 import { WaveDirector } from '../src/systems/WaveDirector.js';
@@ -280,4 +281,122 @@ test('regression: floating text renders string labels without NaN and Mini-Boss 
   combat.update(0.01);
   assertEqual(ctx.player.level, 2, 'chest grants 1 level');
   assertEqual(ctx.player.hp, 40 + Math.round(ctx.player.maxHp * 0.3), 'chest heals 30% maxHp without double-healing');
+});
+
+test('Meta passives: Gunner 4th-volley arc lightning, Warrior lifesteal ICD, Mage burn zones <=5, Crossbowman frost-crit bolts', () => {
+  // 1. Gunner Arc Lightning fires once per 4th volley even with multishot=2
+  const gCtx = makeContext('gunner');
+  gCtx.gameMap.obstacles = [];
+  gCtx.player = new Player('gunner', 420, 500, computeHeroMetaMods({ skills: { passive: 2 } }));
+  gCtx.player.bonusProjectiles = 2;
+  const gCombat = new CombatSystem(gCtx);
+  const g1 = gCtx.enemies.acquire(); g1.reset('zombie', 520, 500, 1, 1); g1.hp = 500;
+  const g2 = gCtx.enemies.acquire(); g2.reset('zombie', 600, 500, 1, 1); g2.hp = 500;
+  const g3 = gCtx.enemies.acquire(); g3.reset('zombie', 680, 500, 1, 1); g3.hp = 500;
+  gCombat.rebuildSpatialGrid();
+  for (let i = 0; i < 4; i++) gCombat.firePrimaryAttack(gCtx.player, g1);
+  const arcs = gCtx.events.filter((ev) => ev.kind === 'arc_lightning');
+  assertEqual(arcs.length, 1, 'arc lightning fires exactly once on 4th volley');
+  assert(g2.hp < 500 && g3.hp < 500, 'arc lightning chained to nearby enemies');
+
+  // 2. Warrior Blood Frenzy heals on kill with 0.25s ICD
+  const wCtx = makeContext('warrior');
+  wCtx.gameMap.obstacles = [];
+  wCtx.player = new Player('warrior', 420, 500, computeHeroMetaMods({ skills: { passive: 3 } }));
+  wCtx.player.hp = 80;
+  const wCombat = new CombatSystem(wCtx);
+  const we1 = wCtx.enemies.acquire(); we1.reset('bat', 460, 500, 1, 1); we1.hp = 5;
+  const we2 = wCtx.enemies.acquire(); we2.reset('bat', 470, 500, 1, 1); we2.hp = 5;
+  wCombat.damageEnemy(we1, 20);
+  wCombat.damageEnemy(we2, 20);
+  assertEqual(wCtx.player.hp, 84, 'healed 4 HP once and respected 0.25s ICD on 2nd instant kill');
+
+  // 3. Mage Scorch Sigil burn zones cap at 5, slow & tick damage
+  const mCtx = makeContext('mage');
+  mCtx.gameMap.obstacles = [];
+  mCtx.player = new Player('mage', 420, 500, computeHeroMetaMods({ skills: { passive: 2 } }));
+  const mCombat = new CombatSystem(mCtx);
+  const mSkills = new SkillSystem(mCtx, mCombat);
+  mCtx.onSpawnBurnZone = (x, y, lv, baseDmg) => mSkills.addBurnZone(x, y, lv, baseDmg);
+  for (let i = 0; i < 7; i++) {
+    mCombat._explodeSplash(500 + i * 20, 500, 80, 30, '#e879f9');
+  }
+  assertEqual(mSkills.burnZones.length, 5, 'burnZones capped at 5');
+  const me = mCtx.enemies.acquire(); me.reset('zombie', 620, 500, 1, 1); me.hp = 300;
+  mCombat.rebuildSpatialGrid();
+  for (let i = 0; i < 10; i++) mSkills.update(0.05);
+  assert(me.hp < 300, 'burn zone dealt periodic damage');
+  assert(me.slowFactor <= 0.76, 'burn zone slowed enemy 25%');
+
+  // 4. Crossbowman Frost Bolts slow & deal heavy crit against slowed/rooted enemies
+  const cCtx = makeContext('crossbowman');
+  cCtx.gameMap.obstacles = [];
+  cCtx.player = new Player('crossbowman', 420, 500, computeHeroMetaMods({ skills: { passive: 3 } }));
+  const cCombat = new CombatSystem(cCtx);
+  const ce = cCtx.enemies.acquire(); ce.reset('zombie', 470, 500, 1, 1); ce.hp = 500;
+  cCombat.rebuildSpatialGrid();
+  cCombat.spawnProjectile({ x: 465, y: 500, vx: 300, vy: 0, damage: 30, radius: 8, pierce: 0, owner: 'player', kind: 'bolt', color: '#34d399' });
+  cCombat.update(0.01);
+  assert(ce.slowTimer >= 1.5, 'first bolt applied 1.6s slow');
+  const hpAfterFirst = ce.hp;
+  cCombat.spawnProjectile({ x: 465, y: 500, vx: 300, vy: 0, damage: 30, radius: 8, pierce: 0, owner: 'player', kind: 'bolt', color: '#34d399' });
+  cCombat.update(0.01);
+  assertEqual(Math.round(hpAfterFirst - ce.hp), 48, 'second bolt against slowed enemy dealt +60% crit (48)');
+});
+
+test('Meta Space evolutions: Gunner aftershock, Warrior 3rd pulse, Mage 2nd detonate, Crossbowman homing bolts & PowerUpSystem attack_speed floor', () => {
+  // Gunner aftershock + Mage twin gravity detonate + Crossbowman bonus homing bolts + Warrior 3rd pulse
+  const ctx = makeContext('warrior');
+  ctx.gameMap.obstacles = [];
+  const combat = new CombatSystem(ctx);
+  const skills = new SkillSystem(ctx, combat);
+
+  // Warrior 3rd pulse at 0.44s
+  const wCfg = { whirlRadius: 185, pulse1DamageMult: 1.35, pulse1Knockback: 340, pulse2Delay: 0.22, pulse2DamageMult: 1.45, pulse2Knockback: 380 };
+  skills.triggerWhirlwindCharge(wCfg, 50, 0, 2);
+  for (let i = 0; i < 12; i++) skills.update(0.05);
+  assertEqual(ctx.events.filter((e) => e.kind === 'whirlwind_fire').length, 3, 'Warrior evolution triggers 3rd whirlwind pulse');
+
+  // Gunner aftershock at 0.28s
+  ctx.events.length = 0;
+  skills.queueGunnerAftershock(420, 500, 250, 40, 380, 0.35, 1.2, 0.28);
+  for (let i = 0; i < 8; i++) skills.update(0.05);
+  assertEqual(ctx.events.filter((e) => e.kind === 'shockwave').length, 1, 'Gunner aftershock emits 2nd shockwave');
+
+  // Mage twin gravity well detonation
+  ctx.events.length = 0;
+  skills.addGravityWell(500, 500, {
+    duration: 0.2, radius: 175, pullRadius: 205, pullSpeed: 195,
+    slowFactor: 0.55, tickInterval: 0.3, tickDamageMult: 0.42,
+    detonateRadius: 205, detonateDamageMult: 2.2, detonateKnockback: 220
+  }, 50, 2);
+  for (let i = 0; i < 15; i++) skills.update(0.05);
+  assertEqual(ctx.events.filter((e) => e.kind === 'gravity_detonate').length, 2, 'Mage evolution detonates twice');
+
+  // Crossbowman Lockdown Arrowstorm spawns homing bolts & extends root
+  const ce = ctx.enemies.acquire(); ce.reset('zombie', 510, 500, 1, 1); ce.hp = 500;
+  combat.rebuildSpatialGrid();
+  skills.addPinningVolley(500, 500, {
+    rainDuration: 0.5, rainRadius: 175, rootDuration: 0.65,
+    initialDamageMult: 0.9, tickInterval: 0.25, tickDamageMult: 0.65,
+    slowFactor: 0.6, slowDuration: 0.55
+  }, 40, 2);
+  assert(ce.rootTimer >= 1.05, `Crossbowman evolution Lv.2 extends root (+0.45s => 1.1s, got ${ce.rootTimer})`);
+  for (let i = 0; i < 10; i++) skills.update(0.05);
+  let homingSpawned = 0;
+  ctx.projectiles.forEachActive((p) => { if (p.kind === 'homing') homingSpawned++; });
+  assert(homingSpawned >= 3, `Crossbowman evolution Lv.2 spawned 3 homing bolts (got ${homingSpawned})`);
+
+  // PowerUpSystem hides attack_speed when player hits 0.14s floor
+  const pu = new PowerUpSystem();
+  const fastP = new Player('crossbowman', 1200, 1200, computeHeroMetaMods({ stats: { attackSpeed: 5 } }));
+  fastP.cooldownMult = 0.5;
+  fastP.secondarySkills.set('orbiting_orbs', 5);
+  fastP.secondarySkills.set('chain_lightning', 5);
+  fastP.secondarySkills.set('fire_nova', 5);
+  fastP.secondarySkills.set('frost_aura', 5);
+  for (let r = 0; r < 10; r++) {
+    const cards = pu.rollOptions(fastP, 3);
+    assert(cards.every((c) => c.id !== 'attack_speed'), 'attack_speed hidden at 0.14s floor');
+  }
 });

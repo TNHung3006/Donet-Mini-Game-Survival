@@ -1,5 +1,6 @@
-import { test, assert, assertEqual } from './harness.js';
+import { test, assert, assertEqual, assertClose } from './harness.js';
 import { Player } from '../src/entities/Player.js';
+import { computeHeroMetaMods } from '../src/config/metaUpgrades.js';
 import { Enemy } from '../src/entities/Enemy.js';
 import { Projectile } from '../src/entities/Projectile.js';
 import { ExperienceGem, mergeDistantGems } from '../src/entities/ExperienceGem.js';
@@ -206,4 +207,44 @@ test('Final Boss dash telegraph clamps at low lava pool and Projectile preserves
   const pHeavy = new Projectile();
   pHeavy.reset({ x: 0, y: 0, vx: 100, vy: 0, knockback: 220, kind: 'heavy_bullet' });
   assertEqual(pHeavy.knockback, 220);
+});
+
+test('Player applies metaMods, activeCd floor, Warrior low-HP effectiveDamageMult, and evolved Space parameters', () => {
+  const map = new GameMap('ancient_ruins', 1);
+  map.obstacles = [];
+
+  const maxMods = computeHeroMetaMods({
+    stats: { maxHp: 5, damage: 5, attackSpeed: 5, activeCd: 5, moveSpeed: 5 },
+    skills: { passive: 3, evolution: 3 }
+  });
+
+  // Warrior with max meta + low HP (<50%): +90 HP, +50 speed, effectiveDamageMult = 1.5 * 1.35 = 2.025
+  const warrior = new Player('warrior', 500, 500, maxMods);
+  assertEqual(warrior.maxHp, 170 + 90);
+  assertEqual(warrior.speed, 232 + 50);
+  assertClose(warrior.activeMaxCooldown, 6.8 * 0.65, 1e-4);
+  assertClose(warrior.effectiveDamageMult, 1.5, 1e-6);
+  warrior.hp = warrior.maxHp * 0.4;
+  assertClose(warrior.effectiveDamageMult, 1.5 * 1.35, 1e-6, 'Warrior passive Lv.3 boosts damage +35% under 50% HP');
+
+  let warriorEvoArg = -1;
+  warrior.triggerActiveSkill(map, null, {
+    onWhirlwindCharge: (_cfg, _dmg, _rangeBonus, evoLv) => { warriorEvoArg = evoLv; }
+  });
+  assertEqual(warriorEvoArg, 3);
+  assertClose(warrior.tempShieldTimer, 2.0 + 1.3, 1e-6, 'Warrior evolution Lv.3 extends shield +1.3s');
+
+  // Gunner evolution Lv.3: +70 shockwave radius & 13-bullet fan, activeCd floor >= 2.5s
+  const gunner = new Player('gunner', 500, 500, { ...maxMods, activeCdMult: 0.2 });
+  assertEqual(gunner.activeMaxCooldown, 2.5, 'activeMaxCooldown floors at 2.5s');
+  let swRadius = 0;
+  let swEvo = -1;
+  const bullets = [];
+  gunner.triggerActiveSkill(map, null, {
+    onShockwave: (_x, _y, r, _d, _kb, _sf, _sd, evoLv) => { swRadius = r; swEvo = evoLv; },
+    spawnProjectile: (opts) => bullets.push(opts)
+  });
+  assertEqual(swRadius, 205 + 70, 'Gunner evolution Lv.3 adds +70px shockwave radius');
+  assertEqual(swEvo, 3);
+  assertEqual(bullets.length, 13, 'Gunner evolution Lv.3 fires 13-bullet fan');
 });

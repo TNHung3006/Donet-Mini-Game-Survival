@@ -1,17 +1,24 @@
 import { getCharacterConfig } from '../config/characters.js';
 import { MAX_ARMOR } from '../config/skills.js';
+import { computeHeroMetaMods } from '../config/metaUpgrades.js';
 
 export class Player {
-  constructor(classId = 'gunner', startX = 1200, startY = 1200) {
+  constructor(classId = 'gunner', startX = 1200, startY = 1200, metaMods = null) {
     this.config = getCharacterConfig(classId);
     this.classId = this.config.id;
+    const mods = metaMods || computeHeroMetaMods(null);
     this.x = startX;
     this.y = startY;
     this.radius = 18;
 
-    this.maxHp = this.config.maxHp;
+    this.metaDamageBonus = mods.damageBonus || 0;
+    this.metaAttackSpeedMult = mods.attackSpeedMult || 1;
+    this.passiveLevel = mods.passiveLevel || 0;
+    this.evolutionLevel = mods.evolutionLevel || 0;
+
+    this.maxHp = this.config.maxHp + (mods.maxHpBonus || 0);
     this.hp = this.maxHp;
-    this.speed = this.config.speed;
+    this.speed = this.config.speed + (mods.moveSpeedBonus || 0);
     this.armor = this.config.armor;
     this.pickupRadius = this.config.pickupRadius;
 
@@ -20,6 +27,8 @@ export class Player {
     this.bonusProjectiles = 0;
     this.meleeRangeBonus = 0;
     this.meleeArcBonus = 0;
+    this.primaryShotCount = 0;
+    this.lifeStealCooldown = 0;
 
     this.level = 1;
     this.exp = 0;
@@ -35,7 +44,10 @@ export class Player {
     this.invulnTimer = 0;
     this.hurtFlashTimer = 0;
 
-    this.activeMaxCooldown = this.config.activeSkill.cooldown;
+    this.activeMaxCooldown = Math.max(
+      2.5,
+      Number((this.config.activeSkill.cooldown * (mods.activeCdMult || 1)).toFixed(4))
+    );
     this.activeCooldown = 0;
     this.dashTimer = 0;
     this.dashDirX = 1;
@@ -51,11 +63,20 @@ export class Player {
   }
 
   get effectiveAttackCooldown() {
-    return Math.max(0.14, this.config.weapon.cooldown * this.cooldownMult);
+    return Math.max(0.14, this.config.weapon.cooldown * this.metaAttackSpeedMult * this.cooldownMult);
+  }
+
+  get effectiveDamageMult() {
+    let warriorLowHpMult = 1;
+    if (this.classId === 'warrior' && this.passiveLevel > 0 && this.hp < this.maxHp * 0.5) {
+      const bonuses = [0, 0.15, 0.25, 0.35];
+      warriorLowHpMult += bonuses[this.passiveLevel] || 0;
+    }
+    return (1 + this.metaDamageBonus) * this.damageMult * warriorLowHpMult;
   }
 
   get effectiveDamage() {
-    return this.config.weapon.damage * this.damageMult;
+    return this.config.weapon.damage * this.effectiveDamageMult;
   }
 
   get effectiveArmor() {
@@ -69,6 +90,7 @@ export class Player {
     if (this.hurtFlashTimer > 0) this.hurtFlashTimer = Math.max(0, this.hurtFlashTimer - dt);
     if (this.attackAnimTimer > 0) this.attackAnimTimer = Math.max(0, this.attackAnimTimer - dt);
     if (this.activeCooldown > 0) this.activeCooldown = Math.max(0, this.activeCooldown - dt);
+    if (this.lifeStealCooldown > 0) this.lifeStealCooldown = Math.max(0, this.lifeStealCooldown - dt);
     if (this.tempShieldTimer > 0) this.tempShieldTimer = Math.max(0, this.tempShieldTimer - dt);
     if (this.speedBoostTimer > 0) {
       this.speedBoostTimer = Math.max(0, this.speedBoostTimer - dt);
@@ -161,7 +183,8 @@ export class Player {
   triggerActiveSkill(gameMap, nearestEnemy, callbacks = {}) {
     if (!this.canCastActive()) return false;
     const skill = this.config.activeSkill;
-    this.activeCooldown = skill.cooldown;
+    const evoLv = this.evolutionLevel || 0;
+    this.activeCooldown = this.activeMaxCooldown;
     this.attackAnimTimer = 0.28;
 
     let aimX = this.facingX;
@@ -173,15 +196,18 @@ export class Player {
 
     if (this.classId === 'gunner') {
       this.invulnTimer = Math.max(this.invulnTimer, skill.invulnDuration);
+      const radiusBonus = [0, 25, 45, 70][evoLv] || 0;
+      const shockRadius = skill.shockwaveRadius + radiusBonus;
       if (callbacks.onShockwave) {
         callbacks.onShockwave(
           this.x,
           this.y,
-          skill.shockwaveRadius,
+          shockRadius,
           this.effectiveDamage * skill.shockwaveDamageMult,
           skill.shockwaveKnockback,
           skill.slowFactor,
-          skill.slowDuration
+          skill.slowDuration,
+          evoLv
         );
       }
 
@@ -194,7 +220,8 @@ export class Player {
         if (len > 1) { fireX = dx / len; fireY = dy / len; }
       }
       const baseAngle = Math.atan2(fireY, fireX);
-      const count = skill.burstCount;
+      const fanCounts = [skill.burstCount, 11, 11, 13];
+      const count = fanCounts[evoLv] || skill.burstCount;
       const spread = skill.burstSpread;
       for (let i = 0; i < count; i++) {
         const angle = baseAngle + ((i / (count - 1)) - 0.5) * spread;
@@ -219,16 +246,17 @@ export class Player {
       this.dashDirY = aimY;
       this.dashSpeed = skill.dashSpeed;
       this.dashTimer = skill.dashDuration;
-      this.tempShieldTimer = skill.shieldDuration;
+      const shieldBonus = [0, 0.5, 0.9, 1.3][evoLv] || 0;
+      this.tempShieldTimer = skill.shieldDuration + shieldBonus;
       if (callbacks.onWhirlwindCharge) {
-        callbacks.onWhirlwindCharge(skill, this.effectiveDamage, this.meleeRangeBonus);
+        callbacks.onWhirlwindCharge(skill, this.effectiveDamage, this.meleeRangeBonus, evoLv);
       }
     } else if (this.classId === 'mage') {
       const target = this._resolveZoneTarget(
         gameMap, nearestEnemy, aimX, aimY, skill.castRange, skill.fallbackDist
       );
       if (callbacks.onGravityWell) {
-        callbacks.onGravityWell(target.x, target.y, skill, this.effectiveDamage);
+        callbacks.onGravityWell(target.x, target.y, skill, this.effectiveDamage, evoLv);
       }
     } else if (this.classId === 'crossbowman') {
       this.speedBoostTimer = skill.speedBoostDuration;
@@ -237,7 +265,7 @@ export class Player {
         gameMap, nearestEnemy, aimX, aimY, skill.castRange, skill.fallbackDist
       );
       if (callbacks.onPinningVolley) {
-        callbacks.onPinningVolley(target.x, target.y, skill, this.effectiveDamage);
+        callbacks.onPinningVolley(target.x, target.y, skill, this.effectiveDamage, evoLv);
       }
     }
 
