@@ -6,12 +6,14 @@
 
 ## Điểm Nổi Bật
 
+- **Tiến trình 7 màn (`Màn 1 → Màn 7`) riêng cho từng nhân vật:** Mỗi lớp nhân vật tự mở khóa dần 7 màn chơi ngay tại sảnh; thắng Màn `N` bằng cách **hạ gục Boss Cuối** sẽ nhận **Tinh Thể Trăng 💎** và mở Màn `N+1` (quá `03:00` khi Boss còn sống sẽ chuyển sang pha **`HẠ BOSS!`**).
+- **Xưởng Nâng Cấp Cố Định Ngoài Trận (`localStorage`):** Dùng ví Tinh Thể dùng chung để nâng vĩnh viễn **5 chỉ số cơ bản (`Lv.0→5`)** và mở khóa/nâng cấp **2 kỹ năng đặc trưng mới (`Lv.0→3`)** cho từng nhân vật (1 Nội tại chiến đấu + 1 Tiến hóa chiêu `Space`), kèm nút **Hoàn 100% Tinh Thể miễn phí** để thử build.
 - **4 lớp nhân vật có hoạt ảnh đa khung hình & kỹ năng chủ động (`Space`) riêng biệt** kèm xem trước chuyển động trực tiếp ở màn chọn nhân vật.
-- **3 bản đồ rộng `2400 × 2400 px` chọn ngẫu nhiên (Random Map)** có camera đi theo nhân vật, địa hình chi tiết, vật cản 2 lớp độ cao, hiệu ứng môi trường và minimap trực tiếp. Người chơi chỉ chọn nhân vật — bản đồ được hệ thống quay ngẫu nhiên mỗi ván (không lặp lại bản đồ vừa chơi ngay trước đó).
+- **3 bản đồ rộng `2400 × 2400 px` chọn ngẫu nhiên (Random Map)** có camera đi theo nhân vật, địa hình chi tiết, vật cản 2 lớp độ cao, hiệu ứng môi trường và minimap trực tiếp.
 - **Hệ thống kỹ năng Roguelike rõ hiệu ứng:** 6 kỹ năng phụ có hiệu ứng thị giác riêng biệt (nâng tối đa `Lv.5`, mang tối đa 4 kỹ năng đồng thời) kết hợp 7 nâng cấp vũ khí chính và chỉ số.
-- **Hệ thống quái vật & Boss có chiêu cảnh báo trước:** 4 chủng loại quái thường khác hành vi, **Mini-Boss** giữa trận (rơi Rương Kho Báu lên cấp + hồi máu), và **Boss Cuối** có vòng đạn xoáy & đòn lao xung kích hiện hành lang cảnh báo đỏ.
+- **Quái vật & Boss leo thang sức mạnh + 5 chiêu màn cao (`Màn 2 → 7`):** Mini-Boss Sóng Đạn 360° & đòn lao cảnh báo, Pháp Sư Xương 3 tia, Quỷ Lao nổ xung kích khi dừng lao, Boss Cuối Vòng Đạn 16 tia kép, **Mưa Thiên Thạch Huyết Nguyệt**, **Triệu Hồi Cận Vệ**, và **Cuồng Nộ `<50% HP`** ở Màn 7.
 - **Âm thanh thủ tục Web Audio API** không cần tệp âm thanh nặng, kèm nút bật/tắt nhanh.
-- **Tối ưu tài nguyên chuyên sâu:** Object Pooling toàn diện, Spatial Hash Grid `O(n)`, nướng bản đồ tĩnh theo `4×4` mảnh `OffscreenCanvas`, nướng sẵn sprite & hiệu ứng chớp trắng, Camera Frustum Culling và cập nhật HUD kiểm tra thay đổi (dirty-checking).
+- **Tối ưu tài nguyên chuyên sâu:** Object Pooling toàn diện, Spatial Hash Grid `O(n)`, giới hạn vùng đốt (`<= 5`) và vùng cảnh báo hiểm họa (`<= 24`), nướng bản đồ tĩnh theo `4×4` mảnh `OffscreenCanvas`, nướng sẵn sprite & hiệu ứng chớp trắng, Camera Frustum Culling và cập nhật HUD kiểm tra thay đổi (dirty-checking).
 
 ---
 
@@ -41,7 +43,8 @@ Dự án dùng ES Modules thuần không cần bước build — chỉ cần t�
 | **`Space`** | Kích hoạt **Kỹ năng chủ động** đặc trưng của nhân vật |
 | **`P`** hoặc **`Esc`** | Tạm dừng / Tiếp tục trận đấu |
 | **`M`** | Tắt / Bật âm thanh hiệu ứng |
-| **`1` – `4`** | Chọn nhanh nhân vật (tại màn hình Chọn Nhân Vật) |
+| **`1` – `4`** | Chọn thẻ nhân vật tại Sảnh (cập nhật bảng 7 màn tương ứng) |
+| **`Enter`** | Bắt đầu trận đấu với nhân vật & màn đang chọn tại Sảnh |
 | **`1` – `3`** | Chọn nhanh thẻ nâng cấp (tại màn hình Lên Cấp) |
 | **Chuột trái** | Bấm chọn nhân vật, thẻ nâng cấp và các nút trên giao diện |
 
@@ -103,8 +106,28 @@ Mỗi ván đấu tự động quay ngẫu nhiên 1 trong 3 bản đồ rộng `
   - *Pháp Sư Xương:* Giữ tầm trung và bắn đạn năng lượng đỏ có thể né.
   - *Quỷ Lao:* Dừng ngắn hiện đường cảnh báo đỏ rồi lao nhanh theo đường thẳng.
 - **Mốc `01:30` (giữa trận):** Xuất hiện **Mini-Boss (*Kỵ Sĩ Hắc Ám*)** — hạ gục sẽ rơi **Rương Kho Báu** (lên ngay 1 cấp + hồi `30%` máu).
-- **Mốc `02:30` (30 giây cuối):** Xuất hiện **Boss Cuối (*Chúa Tể Trăng Đỏ*)** kèm thanh máu lớn và 2 chiêu cảnh báo trước (*Vòng Đạn Xoáy* và *Xung Kích Hủy Diệt*). Khi Boss Cuối còn sống, quái nhỏ chỉ sinh thưa theo nhịp hộ tống (tối đa `28` quái thường cùng lúc) để người chơi tập trung đấu Boss.
-- **Điều kiện Chiến Thắng:** Sống sót hết **3 phút (`03:00`)** HOẶC **hạ gục Boss Cuối sớm hơn**.
+- **Mốc `02:30` (30 giây cuối):** Xuất hiện **Boss Cuối (*Chúa Tể Trăng Đỏ*)** kèm thanh máu lớn và các chiêu cảnh báo trước (*Vòng Đạn Xoáy*, *Xung Kích Hủy Diệt*, và ở màn cao mở thêm *Mưa Thiên Thạch*, *Triệu Hồi Cận Vệ*, *Vòng Đạn Kép*, *Cuồng Nộ `<50% HP`*). Khi Boss Cuối còn sống, quái nhỏ chỉ sinh thưa theo nhịp hộ tống (tối đa `28` quái thường cùng lúc).
+- **Điều kiện Chiến Thắng & Pha `HẠ BOSS!`:** Bắt buộc **hạ gục Boss Cuối** để qua màn và mở màn kế tiếp (nếu hết `03:00` mà Boss Cuối còn sống, đồng hồ HUD chuyển sang **`HẠ BOSS!`** cho đến khi tiêu diệt Boss).
+
+---
+
+## Chiến Dịch 7 Màn Chơi & Xưởng Nâng Cấp Cố Định
+
+- **7 màn chơi (`Màn 1 → 7`) mở khóa riêng từng nhân vật:**
+  - *Màn 1 — Đêm Trăng Khởi Đầu* (`120 / 60 💎`): Bộ quái & Boss cơ bản.
+  - *Màn 2 — Rừng Sâu Thức Giấc* (`160 / 80 💎`): Mini-Boss mở **Sóng Đạn 360°** (`8` tia cảnh báo đỏ).
+  - *Màn 3 — Bóng Tối Cổ Ngữ* (`210 / 105 💎`): Pháp Sư Xương bắn quạt **3 tia** • Boss Cuối tăng **Vòng Đạn 16 tia**.
+  - *Màn 4 — Mưa Sao Huyết Nguyệt* (`270 / 135 💎`): Boss Cuối mở **Mưa Thiên Thạch** (`4` vòng đỏ nổ sau `0.85s`).
+  - *Màn 5 — Cuồng Phong Hắc Ám* (`340 / 170 💎`): Quỷ Lao nổ xung kích khi dừng lao • Mini-Boss thêm đòn lao cảnh báo.
+  - *Màn 6 — Cận Vệ Trăng Đỏ* (`430 / 215 💎`): Boss Cuối mở **Triệu Hồi Cận Vệ** & **Vòng Đạn Kép**.
+  - *Màn 7 — Đêm Trăng Máu* (`600 / 300 💎`): Boss Cuối **Cuồng Nộ `<50% HP`** (`-30%` hồi chiêu, `5` Thiên Thạch, hào quang đỏ).
+- **Xưởng Nâng Cấp Ngoài Trận (riêng từng nhân vật, lưu `localStorage`, hoàn 100% Tinh Thể miễn phí):**
+  - *5 chỉ số cố định (`Lv.0→5`):* Sinh Lực (`+18 HP/cấp`), Hỏa Lực (`+10% ST/cấp`), Tốc Đánh (`-6% hồi/cấp`), Tinh Thông Chiêu (`-7% hồi Space/cấp`, sàn `2.5s`), Thân Pháp (`+10 tốc/cấp`).
+  - *2 kỹ năng đặc trưng (`Lv.0→3`):*
+    - **Xạ Thủ:** *Đạn Hồ Quang* (nội tại) & *Dư Chấn Xung Kích* (tiến hóa `Space`).
+    - **Chiến Binh:** *Huyết Chiến* (nội tại) & *Hỏa Long Tam Tuyệt* (tiến hóa `Space`).
+    - **Pháp Sư:** *Ấn Ký Thiêu Đốt* (nội tại) & *Song Xoáy Trọng Lực* (tiến hóa `Space`).
+    - **Thợ Săn:** *Tên Băng Giáp* (nội tại) & *Bão Tên Khóa Chết* (tiến hóa `Space`).
 
 ---
 
@@ -118,10 +141,10 @@ mini-survivors/
 ├── src/
 │   ├── main.js                 # Điểm khởi chạy vòng lặp game
 │   ├── core/                   # GameEngine, ObjectPool, SpatialGrid, InputManager
-│   ├── config/                 # Thông số nhân vật, kỹ năng, bản đồ, quái vật
+│   ├── config/                 # Thông số nhân vật, kỹ năng, bản đồ, quái vật, 7 màn chơi & nâng cấp cố định
 │   ├── world/                  # GameMap (va chạm 2 lớp, raycast, nướng 16 chunk), Camera
 │   ├── entities/               # Player, Enemy, Projectile, ExperienceGem, Particle/FloatingText
-│   ├── systems/                # CombatSystem, SkillSystem, WaveDirector, PowerUpSystem
+│   ├── systems/                # CombatSystem, SkillSystem, WaveDirector, PowerUpSystem, MetaProgression
 │   ├── rendering/              # SpriteBaker, VfxRenderer, Renderer (có Minimap)
 │   ├── audio/                  # SoundManager (Web Audio API thủ tục)
 │   └── ui/                     # UIManager (dirty-checking DOM + preview nhân vật)
@@ -147,4 +170,4 @@ node tests/run_tests.mjs all
 python tests/run_tests.py all
 ```
 
-Hoặc chạy từng nhóm kiểm thử riêng: `smoke`, `core`, `config`, `world`, `entities`, `systems`, `rendering_audio`, `integration`, `perf`.
+Hoặc chạy từng nhóm kiểm thử riêng: `smoke`, `core`, `config`, `meta`, `world`, `entities`, `systems`, `rendering_audio`, `integration`, `perf`.
