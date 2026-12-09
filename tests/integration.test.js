@@ -216,8 +216,11 @@ test('7-stage progression & meta upgrades end-to-end: locked stage clamp, boss k
 
   // Spend 50 crystals on Mage maxHp Lv.1 (+18 HP) and start Stage 2
   assertEqual(engine.upgradeHeroStat('mage', 'maxHp'), true);
+  let syncedStage = 1;
+  ui.syncMetaLobby = (snap) => { syncedStage = snap.selectedStage; };
   engine.startRun('mage', 2);
   assertEqual(engine.selectedStage, 2, 'Stage 2 unlocked and launched');
+  assertEqual(syncedStage, 2, 'startRun syncs selectedStage back to UI so Pause -> Restart stays on Stage 2');
   assertEqual(engine.player.maxHp, 115 + 18, 'meta maxHp applied to Player');
   assertEqual(engine.combat.enemyHazards.length, 0, 'hazards cleared on restart');
   assertEqual(engine.skills.burnZones.length, 0, 'burn zones cleared on restart');

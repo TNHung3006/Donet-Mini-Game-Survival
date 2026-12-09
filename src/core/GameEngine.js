@@ -213,6 +213,7 @@ export class GameEngine {
     if (this.ui && this.ui.setSelectedClass) {
       this.ui.setSelectedClass(classId);
     }
+    this._syncMetaLobby();
 
     // Reset all pools, zones, hazards & transient VFX cleanly
     this.enemies.clear();
