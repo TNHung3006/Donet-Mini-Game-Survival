@@ -1,6 +1,7 @@
 import { test, assert, assertEqual, assertClose } from './harness.js';
 import { Player } from '../src/entities/Player.js';
 import { computeHeroMetaMods } from '../src/config/metaUpgrades.js';
+import { getStageConfig } from '../src/config/stages.js';
 import { Enemy } from '../src/entities/Enemy.js';
 import { Projectile } from '../src/entities/Projectile.js';
 import { ExperienceGem, mergeDistantGems } from '../src/entities/ExperienceGem.js';
@@ -247,4 +248,92 @@ test('Player applies metaMods, activeCd floor, Warrior low-HP effectiveDamageMul
   assertEqual(swRadius, 205 + 70, 'Gunner evolution Lv.3 adds +70px shockwave radius');
   assertEqual(swEvo, 3);
   assertEqual(bullets.length, 13, 'Gunner evolution Lv.3 fires 13-bullet fan');
+});
+
+test('High-stage enemy & Boss skills: Mini-Boss ring/dash, Acolyte 3-fan, Charger nova, Boss meteor clamp, double ring, summon & enrage', () => {
+  const map = new GameMap('ancient_ruins', 1);
+  map.obstacles = [];
+
+  // Stage 2 Mini-Boss 8-shot 360 ring scaled by dmgScale
+  const st2 = getStageConfig(2);
+  const p = new Player('gunner', 600, 500);
+  const mb = new Enemy();
+  mb.reset('mini_boss', 480, 500, st2.bossHpMult, st2.bossDmgMult, st2.features);
+  mb.skillCooldown = 0;
+  const mbProjs = [];
+  for (let i = 0; i < 16; i++) mb.update(0.05, p, map, { spawnProjectile: (o) => mbProjs.push(o) });
+  assertEqual(mbProjs.length, 8, 'Stage 2 Mini-Boss fires 8-shot 360 ring');
+  assertClose(mbProjs[0].damage, 14 * st2.bossDmgMult, 1e-4, 'Mini-Boss ring damage scaled by dmgScale');
+
+  // Stage 5 Mini-Boss alternates telegraphed dash
+  const st5 = getStageConfig(5);
+  const mb5 = new Enemy();
+  mb5.reset('mini_boss', 480, 500, st5.bossHpMult, st5.bossDmgMult, st5.features);
+  mb5.skillCooldown = 0;
+  mb5.miniBossPatternToggle = 1; // next toggle => 0 (dash)
+  mb5.update(0.05, p, map, {});
+  assertEqual(mb5.aiState, 'windup', 'Stage 5 Mini-Boss enters dash windup');
+  assertEqual(mb5.telegraph.kind, 'lane');
+
+  // Stage 3 Acolyte 3-bolt fan scaled by dmgScale
+  const st3 = getStageConfig(3);
+  const ac = new Enemy();
+  ac.reset('acolyte', 420, 500, st3.normalHpMult, st3.normalDmgMult, st3.features);
+  ac.skillCooldown = 0;
+  const acProjs = [];
+  ac.update(0.05, p, map, { spawnProjectile: (o) => acProjs.push(o) });
+  assertEqual(acProjs.length, 3, 'Stage 3 Acolyte fires 3-bolt fan');
+  assertClose(acProjs[0].damage, ac.config.projectileDamage * st3.normalDmgMult, 1e-4);
+
+  // Stage 5 Charger emits charger_nova hazard at end of dash
+  const ch = new Enemy();
+  ch.reset('charger', 480, 500, st5.normalHpMult, st5.normalDmgMult, st5.features);
+  ch.aiState = 'dash';
+  ch.dashDirX = 1; ch.dashDirY = 0;
+  ch.dashRemaining = 10;
+  const hazards = [];
+  ch.update(0.1, p, map, { spawnHazard: (h) => hazards.push(h) });
+  assertEqual(hazards.length, 1, 'Stage 5 Charger spawns nova hazard on dash end');
+  assertEqual(hazards[0].kind, 'charger_nova');
+  assertClose(hazards[0].damage, 16 * st5.normalDmgMult, 1e-4);
+
+  // Stage 7 Boss: enrage <50% HP, 5 clamped meteors near corner, double ring (2x16), summon callback
+  const st7 = getStageConfig(7);
+  const cornerPlayer = new Player('gunner', 30, 30);
+  const boss = new Enemy();
+  boss.reset('final_boss', 220, 220, st7.bossHpMult, st7.bossDmgMult, st7.features);
+  boss.hp = boss.maxHp * 0.45; // below 50%
+  boss.skillCooldown = 0;
+  boss.bossPatternIndex = 1; // meteor pattern
+  let enragedCalled = false;
+  const bossHazards = [];
+  const bossProjs = [];
+  let summonCalled = false;
+  const cbs = {
+    spawnProjectile: (o) => bossProjs.push(o),
+    spawnHazard: (h) => bossHazards.push(h),
+    summonMinions: () => { summonCalled = true; },
+    onBossEnraged: () => { enragedCalled = true; }
+  };
+  for (let i = 0; i < 10; i++) boss.update(0.05, cornerPlayer, map, cbs);
+  assertEqual(boss.enraged, true, 'Stage 7 Boss enrages below 50% HP');
+  assertEqual(enragedCalled, true);
+  assertEqual(bossHazards.length, 5, 'Enraged Boss spawns 5 meteors');
+  for (const h of bossHazards) {
+    assert(h.x >= 60 && h.x <= map.width - 60 && h.y >= 60 && h.y <= map.height - 60, `meteor clamped inside arena (${h.x},${h.y})`);
+  }
+
+  // Double ring (Stage 6+): 16 + 16 = 32 projectiles
+  boss.aiState = 'chase';
+  boss.skillCooldown = 0;
+  boss.bossPatternIndex = 0; // ring pattern
+  for (let i = 0; i < 30; i++) boss.update(0.05, cornerPlayer, map, cbs);
+  assertEqual(bossProjs.length, 32, 'Stage 6+ Boss fires double 16-shot ring (32 bolts)');
+
+  // Summon pattern
+  boss.aiState = 'chase';
+  boss.skillCooldown = 0;
+  boss.bossPatternIndex = 3; // summon pattern
+  for (let i = 0; i < 14; i++) boss.update(0.05, cornerPlayer, map, cbs);
+  assertEqual(summonCalled, true, 'Stage 6+ Boss triggers summonMinions callback');
 });

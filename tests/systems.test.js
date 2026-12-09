@@ -1,5 +1,6 @@
 import { test, assert, assertEqual } from './harness.js';
 import { computeHeroMetaMods } from '../src/config/metaUpgrades.js';
+import { getStageConfig } from '../src/config/stages.js';
 import { CombatSystem } from '../src/systems/CombatSystem.js';
 import { SkillSystem } from '../src/systems/SkillSystem.js';
 import { WaveDirector } from '../src/systems/WaveDirector.js';
@@ -399,4 +400,69 @@ test('Meta Space evolutions: Gunner aftershock, Warrior 3rd pulse, Mage 2nd deto
     const cards = pu.rollOptions(fastP, 3);
     assert(cards.every((c) => c.id !== 'attack_speed'), 'attack_speed hidden at 0.14s floor');
   }
+});
+
+test('WaveDirector enforces mandatory Boss-kill overtime, caps timeRamp at 180s, and summonEscortMinions respects 28-enemy cap', () => {
+  const ctx = makeContext('gunner');
+  ctx.gameMap.obstacles = [];
+  const st6 = getStageConfig(6);
+  const director = new WaveDirector(ctx, st6);
+
+  // Spawn Final Boss at 150s with Stage 6 bossHpMult (2.5x => 5250 HP)
+  director.elapsed = 149.95;
+  director.update(0.1);
+  assertEqual(director.finalBossRef.maxHp, Math.round(2100 * st6.bossHpMult), 'Final Boss HP scales with stage bossHpMult');
+
+  // Past 180s with living Boss => stays playing & enters overtime
+  director.elapsed = 185;
+  assertEqual(director.update(0.05), 'playing', 'does not auto-win at 185s while Final Boss lives');
+  assertEqual(director.isOvertime, true, 'isOvertime is true past 180s while Final Boss lives');
+
+  // Normal enemy timeRamp caps at 180s even when elapsed = 260s
+  director.elapsed = 260;
+  const lateZombie = director._spawnEnemy('zombie');
+  const expectedHp = Math.round(lateZombie.config.hp * (1.9 * st6.normalHpMult));
+  assertEqual(lateZombie.maxHp, expectedHp, 'normal enemy timeRamp caps at 180s');
+
+  // Fill to 27 normal enemies, summonEscortMinions only adds 1 (respecting 28 cap & never deleting Boss)
+  while (director._countNormalEnemies() < 27) {
+    const z = ctx.enemies.acquire();
+    z.reset('bat', 900, 900, 1, 1);
+  }
+  director.summonEscortMinions(director.finalBossRef.x, director.finalBossRef.y);
+  assertEqual(director._countNormalEnemies(), 28, 'summon respects 28 normal-enemy cap');
+  assertEqual(director.finalBossRef.active, true, 'Final Boss untouched by summon');
+
+  // Killing Final Boss at elapsed = 210s wins cleanly
+  director.elapsed = 210;
+  ctx.enemies.release(director.finalBossRef);
+  assertEqual(director.update(0.05), 'victory', 'killing Final Boss in overtime returns victory');
+});
+
+test('CombatSystem enemyHazards damages player on expiry, respects invuln, caps at 24, and clears cleanly', () => {
+  const ctx = makeContext('gunner');
+  ctx.gameMap.obstacles = [];
+  const combat = new CombatSystem(ctx);
+
+  // Cap at 24 hazards
+  for (let i = 0; i < 30; i++) {
+    combat.spawnEnemyHazard({ kind: 'meteor', x: 100 + i * 20, y: 100, radius: 40, delay: 1.0, damage: 15 });
+  }
+  assertEqual(combat.enemyHazards.length, 24, 'enemyHazards capped at 24');
+  combat.clearHazards();
+  assertEqual(combat.enemyHazards.length, 0, 'clearHazards empties hazards');
+
+  // Hazard damages player when delay expires
+  const hpBefore = ctx.player.hp;
+  combat.spawnEnemyHazard({ kind: 'meteor', x: ctx.player.x, y: ctx.player.y, radius: 60, delay: 0.1, damage: 25 });
+  combat.update(0.12);
+  assert(ctx.player.hp < hpBefore, 'expired hazard damaged player');
+  assertEqual(combat.enemyHazards.length, 0, 'expired hazard removed');
+  assert(ctx.events.some((e) => e.kind === 'meteor_impact'), 'emitted meteor_impact VFX');
+
+  // Respects invulnTimer
+  const hpAfterHit = ctx.player.hp;
+  combat.spawnEnemyHazard({ kind: 'charger_nova', x: ctx.player.x, y: ctx.player.y, radius: 70, delay: 0.05, damage: 25 });
+  combat.update(0.08);
+  assertEqual(ctx.player.hp, hpAfterHit, 'hazard respects player invulnerability window');
 });

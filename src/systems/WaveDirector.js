@@ -5,14 +5,17 @@ import {
   WAVE_PHASES,
   BOSS_ESCORT_WAVE
 } from '../config/enemies.js';
+import { getStageConfig } from '../config/stages.js';
 
 export class WaveDirector {
-  constructor(context) {
+  constructor(context, stageConfig = null) {
     this.ctx = context;
+    this.stageConfig = stageConfig || getStageConfig(1);
     this.reset();
   }
 
-  reset() {
+  reset(stageConfig = null) {
+    if (stageConfig) this.stageConfig = stageConfig;
     this.elapsed = 0;
     this.spawnTimer = 0.4;
     this.miniBossSpawned = false;
@@ -22,6 +25,10 @@ export class WaveDirector {
 
   get remaining() {
     return Math.max(0, MATCH_DURATION - this.elapsed);
+  }
+
+  get isOvertime() {
+    return this.elapsed >= MATCH_DURATION && Boolean(this.finalBossSpawned && this.finalBossRef && this.finalBossRef.active);
   }
 
   _getCurrentPhase() {
@@ -65,7 +72,7 @@ export class WaveDirector {
     };
   }
 
-  _spawnEnemy(typeId) {
+  _spawnEnemy(typeId, overridePos = null) {
     const { enemies } = this.ctx;
     const isBoss = typeId === 'mini_boss' || typeId === 'final_boss';
     let enemy = enemies.acquire();
@@ -81,13 +88,48 @@ export class WaveDirector {
     }
     if (!enemy) return null;
 
-    const hpScale = isBoss ? 1 : (1 + (this.elapsed / MATCH_DURATION) * 0.9);
-    const dmgScale = isBoss ? 1 : (1 + (this.elapsed / MATCH_DURATION) * 0.45);
+    const clampedElapsed = Math.min(this.elapsed, MATCH_DURATION);
+    const timeHpRamp = 1 + (clampedElapsed / MATCH_DURATION) * 0.9;
+    const timeDmgRamp = 1 + (clampedElapsed / MATCH_DURATION) * 0.45;
+    const hpScale = isBoss ? this.stageConfig.bossHpMult : timeHpRamp * this.stageConfig.normalHpMult;
+    const dmgScale = isBoss ? this.stageConfig.bossDmgMult : timeDmgRamp * this.stageConfig.normalDmgMult;
     const isFlying = typeId === 'bat';
     const radius = typeId === 'final_boss' ? 40 : (typeId === 'mini_boss' ? 30 : 18);
-    const pos = this._findSpawnPosition(isFlying, radius);
-    enemy.reset(typeId, pos.x, pos.y, hpScale, dmgScale);
+    const pos = overridePos || this._findSpawnPosition(isFlying, radius);
+    enemy.reset(typeId, pos.x, pos.y, hpScale, dmgScale, this.stageConfig.features);
     return enemy;
+  }
+
+  summonEscortMinions(bossX, bossY) {
+    const { gameMap, audio } = this.ctx;
+    const room = Math.max(0, BOSS_ESCORT_WAVE.maxNormalEnemies - this._countNormalEnemies());
+    if (room <= 0) return 0;
+
+    const roster = ['bat', 'bat', 'bat', 'acolyte'];
+    const limit = Math.min(roster.length, room);
+    let spawned = 0;
+    const mapW = gameMap ? gameMap.width : 2400;
+    const mapH = gameMap ? gameMap.height : 2400;
+
+    for (let i = 0; i < limit; i++) {
+      const typeId = roster[i];
+      const isFlying = typeId === 'bat';
+      const angle = (i / limit) * Math.PI * 2 + Math.random() * 0.4;
+      const dist = 85 + Math.random() * 45;
+      let sx = Math.max(60, Math.min(mapW - 60, bossX + Math.cos(angle) * dist));
+      let sy = Math.max(60, Math.min(mapH - 60, bossY + Math.sin(angle) * dist));
+      let pos = { x: sx, y: sy };
+      if (!isFlying && gameMap && gameMap.isBlockedGround(sx, sy, 18)) {
+        pos = this._findSpawnPosition(false, 18);
+      }
+      if (this._spawnEnemy(typeId, pos)) {
+        spawned++;
+      }
+    }
+    if (spawned > 0 && audio) {
+      audio.play('summon');
+    }
+    return spawned;
   }
 
   _countNormalEnemies() {
@@ -102,12 +144,8 @@ export class WaveDirector {
   update(dt) {
     this.elapsed += dt;
 
-    // Early victory when Final Boss is defeated
+    // Mandatory Final Boss kill condition (including overtime past 180s)
     if (this.finalBossSpawned && this.finalBossRef && !this.finalBossRef.active) {
-      return 'victory';
-    }
-    if (this.elapsed >= MATCH_DURATION) {
-      this.elapsed = MATCH_DURATION;
       return 'victory';
     }
 
@@ -135,7 +173,7 @@ export class WaveDirector {
     const phase = bossAlive ? BOSS_ESCORT_WAVE : this._getCurrentPhase();
     this.spawnTimer -= dt;
     if (this.spawnTimer <= 0) {
-      this.spawnTimer = phase.interval;
+      this.spawnTimer = phase.interval * (this.stageConfig.spawnIntervalMult || 1);
       let count = phase.batchMin + Math.floor(Math.random() * (phase.batchMax - phase.batchMin + 1));
       if (bossAlive) {
         const room = Math.max(0, BOSS_ESCORT_WAVE.maxNormalEnemies - this._countNormalEnemies());

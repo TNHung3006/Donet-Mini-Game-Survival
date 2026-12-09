@@ -8,6 +8,42 @@ export class CombatSystem {
     this._targetBuf = [];
     this._arcBuf = [];
     this._arcVisited = new Set();
+    this.enemyHazards = [];
+    this._enemyCallbacks = {
+      spawnProjectile: (opts) => this.spawnProjectile(opts),
+      spawnHazard: (opts) => this.spawnEnemyHazard(opts),
+      summonMinions: (bx, by) => {
+        if (this.ctx.onBossSummon) this.ctx.onBossSummon(bx, by);
+      },
+      onBossEnraged: (boss) => {
+        this.ctx.vfx.emit({ kind: 'boss_enrage_burst', x: boss.x, y: boss.y, radius: 170, life: 0.55, color: '#ef4444' });
+        this.spawnParticleBurst(boss.x, boss.y, '#ef4444', 24, 240);
+        this.ctx.camera.addShake(11, 0.35);
+        this.ctx.audio.play('enrage');
+        if (this.ctx.onBossEnraged) this.ctx.onBossEnraged(boss);
+      }
+    };
+  }
+
+  clearHazards() {
+    this.enemyHazards.length = 0;
+  }
+
+  spawnEnemyHazard(opts) {
+    if (this.enemyHazards.length >= 24) {
+      this.enemyHazards.shift();
+    }
+    const delay = opts.delay ?? 0.85;
+    this.enemyHazards.push({
+      kind: opts.kind || 'meteor',
+      x: opts.x,
+      y: opts.y,
+      radius: opts.radius || 62,
+      delay,
+      maxDelay: delay,
+      damage: opts.damage || 20,
+      color: opts.color || '#ef4444'
+    });
   }
 
   spawnParticleBurst(x, y, color, count = 7, speed = 130) {
@@ -321,10 +357,39 @@ export class CombatSystem {
     const { player, enemies, projectiles, gems, particles, damageTexts, grid, gameMap, vfx, audio, camera, onLevelUpQueued } = this.ctx;
 
     // 1. Update enemies
-    const spawnEnemyProj = (opts) => this.spawnProjectile(opts);
     enemies.forEachActive((e) => {
-      e.update(dt, player, gameMap, spawnEnemyProj);
+      e.update(dt, player, gameMap, this._enemyCallbacks);
     });
+
+    // 1b. Update telegraphed enemy hazards (Boss Meteor Rain & Charger Nova)
+    for (let i = this.enemyHazards.length - 1; i >= 0; i--) {
+      const h = this.enemyHazards[i];
+      h.delay -= dt;
+      if (h.delay <= 0) {
+        if (player.hp > 0) {
+          const dist = Math.hypot(player.x - h.x, player.y - h.y);
+          if (dist <= h.radius + player.radius) {
+            const dmg = player.takeDamage(h.damage);
+            if (dmg > 0) {
+              this.spawnDamageText(player.x, player.y - 22, dmg, true, '#ef4444');
+              this.spawnParticleBurst(player.x, player.y, '#ef4444', 8, 130);
+              camera.addShake(7, 0.18);
+            }
+          }
+        }
+        vfx.emit({
+          kind: h.kind === 'charger_nova' ? 'charger_nova_burst' : 'meteor_impact',
+          x: h.x,
+          y: h.y,
+          radius: h.radius,
+          life: h.kind === 'charger_nova' ? 0.28 : 0.42,
+          color: h.color
+        });
+        this.spawnParticleBurst(h.x, h.y, h.color, h.kind === 'charger_nova' ? 10 : 16, 190);
+        audio.play(h.kind === 'charger_nova' ? 'hit' : 'meteor');
+        this.enemyHazards.splice(i, 1);
+      }
+    }
 
     // 2. Rebuild spatial hash grid O(n)
     this.rebuildSpatialGrid();
