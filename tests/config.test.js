@@ -1,5 +1,13 @@
-import { test, assert, assertEqual } from './harness.js';
+import { test, assert, assertEqual, assertClose } from './harness.js';
 import { CHARACTER_LIST, CHARACTERS, getCharacterConfig } from '../src/config/characters.js';
+import { MAX_STAGE, STAGES, getStageConfig } from '../src/config/stages.js';
+import {
+  META_STAT_UPGRADES,
+  META_STAT_COSTS,
+  HERO_META_SKILLS,
+  META_SKILL_COSTS,
+  computeHeroMetaMods
+} from '../src/config/metaUpgrades.js';
 import {
   SECONDARY_SKILLS,
   CORE_UPGRADES,
@@ -121,4 +129,50 @@ test('enemy configs define 4 regular archetypes + mini_boss + final_boss and 180
   assertEqual(MATCH_DURATION, 180);
   assertEqual(MINI_BOSS_TIME, 90);
   assertEqual(FINAL_BOSS_TIME, 150);
+});
+
+test('7 stage configs escalate multipliers, rewards, and cumulative Boss/enemy features', () => {
+  assertEqual(MAX_STAGE, 7);
+  assertEqual(STAGES.length, 7);
+  assertEqual(getStageConfig(0).stage, 1);
+  assertEqual(getStageConfig(99).stage, 7);
+
+  assertEqual(STAGES[0].normalHpMult, 1.0);
+  assertEqual(STAGES[0].firstClearReward, 120);
+  assertEqual(STAGES[1].features.miniBossRing, true);
+  assertEqual(STAGES[2].features.acolyteSpread, true);
+  assertEqual(STAGES[2].features.bossRingCount, 16);
+  assertEqual(STAGES[3].features.bossMeteor, true);
+  assertEqual(STAGES[4].features.chargerNova, true);
+  assertEqual(STAGES[4].features.miniBossDash, true);
+  assertEqual(STAGES[5].features.bossSummon, true);
+  assertEqual(STAGES[5].features.bossDoubleRing, true);
+  assertEqual(STAGES[6].bossHpMult, 3.0);
+  assertEqual(STAGES[6].features.bossEnrage, true);
+  assertEqual(STAGES[6].firstClearReward, 600);
+});
+
+test('meta upgrade catalog defines 5 stats, 2 unique skills per hero, and computes modifiers', () => {
+  assertEqual(META_STAT_UPGRADES.length, 5);
+  assertEqual(META_STAT_COSTS.length, 5);
+  assertEqual(META_SKILL_COSTS.length, 3);
+  for (const id of ['gunner', 'warrior', 'mage', 'crossbowman']) {
+    assert(HERO_META_SKILLS[id].passive.levels.length === 3, `${id} passive has 3 levels`);
+    assert(HERO_META_SKILLS[id].evolution.levels.length === 3, `${id} evolution has 3 levels`);
+  }
+  const mods = computeHeroMetaMods({
+    stats: { maxHp: 5, damage: 5, attackSpeed: 5, activeCd: 5, moveSpeed: 5 },
+    skills: { passive: 2, evolution: 3 }
+  });
+  assertEqual(mods.maxHpBonus, 90);
+  assertClose(mods.damageBonus, 0.5, 1e-6);
+  assertClose(mods.attackSpeedMult, 0.7, 1e-6);
+  assertClose(mods.activeCdMult, 0.65, 1e-6);
+  assertEqual(mods.moveSpeedBonus, 50);
+  assertEqual(mods.passiveLevel, 2);
+  assertEqual(mods.evolutionLevel, 3);
+
+  const atkUp = CORE_UPGRADES.find((u) => u.id === 'attack_speed');
+  assertEqual(atkUp.isEligible({ effectiveAttackCooldown: 0.14 }), false, 'hides attack_speed at 0.14s floor');
+  assertEqual(atkUp.isEligible({ effectiveAttackCooldown: 0.25 }), true);
 });

@@ -110,6 +110,9 @@ export const CORE_UPGRADES = [
     color: '#fbbf24',
     maxStacks: 5,
     description: '-16% thời gian hồi vũ khí chính.',
+    isEligible(player) {
+      return player.effectiveAttackCooldown > 0.145;
+    },
     apply(player) {
       player.cooldownMult = Math.max(0.3, player.cooldownMult * 0.84);
     }
