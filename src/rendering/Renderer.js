@@ -20,7 +20,7 @@ export class Renderer {
   }
 
   render(state) {
-    const { gameMap, camera, player, enemies, projectiles, gems, particles, damageTexts, skillRenderState, time } = state;
+    const { gameMap, camera, player, enemies, projectiles, gems, particles, damageTexts, skillRenderState, enemyHazards, time } = state;
     const ctx = this.ctx;
     const w = camera.width;
     const h = camera.height;
@@ -55,8 +55,8 @@ export class Renderer {
       this._drawObstacle(ctx, obs, time);
     }
 
-    // 3. Ground VFX (Frost Aura, Arrow Rain zones, Boss/Charger telegraphs)
-    this.vfx.drawGroundLayer(ctx, skillRenderState, enemies, time);
+    // 3. Ground VFX (Frost Aura, Arrow Rain zones, Burn zones, Enemy hazards, Boss/Charger telegraphs)
+    this.vfx.drawGroundLayer(ctx, skillRenderState, enemies, time, enemyHazards);
 
     // 4. Pickups (culled)
     for (let i = 0; i < gems.activeCount; i++) {
@@ -96,7 +96,7 @@ export class Renderer {
       if (item.kind === 'obs') {
         this._drawObstacle(ctx, item.ref, time);
       } else if (item.kind === 'enemy') {
-        this._drawEnemy(ctx, item.ref);
+        this._drawEnemy(ctx, item.ref, time);
       } else {
         this._drawPlayer(ctx, item.ref, time);
       }
@@ -245,7 +245,7 @@ export class Renderer {
     ctx.restore();
   }
 
-  _drawEnemy(ctx, e) {
+  _drawEnemy(ctx, e, time = 0) {
     const sheet = this.baker.enemies[e.typeId] || this.baker.enemies.bat;
     const fps = e.typeId === 'bat' ? 12 : 7;
     const frameIdx = Math.floor(e.animTime * fps) % 4;
@@ -253,6 +253,17 @@ export class Renderer {
 
     ctx.save();
     ctx.translate(e.x, e.y);
+
+    // Stage 7 Enraged Boss pulsing crimson aura
+    if (e.enraged) {
+      const pulse = 1 + Math.sin(time * 12) * 0.1;
+      const auraR = (e.radius + 14) * pulse;
+      ctx.fillStyle = 'rgba(220, 38, 38, 0.22)';
+      ctx.beginPath(); ctx.arc(0, 0, auraR, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = 'rgba(248, 113, 113, 0.9)';
+      ctx.lineWidth = 3.2;
+      ctx.beginPath(); ctx.arc(0, 0, auraR, 0, Math.PI * 2); ctx.stroke();
+    }
 
     // Ground shadow
     ctx.fillStyle = 'rgba(0,0,0,0.38)';

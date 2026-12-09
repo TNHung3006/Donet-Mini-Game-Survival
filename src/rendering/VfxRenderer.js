@@ -28,7 +28,7 @@ export class VfxRenderer {
     }
   }
 
-  drawGroundLayer(ctx, skillRenderState, enemies, time) {
+  drawGroundLayer(ctx, skillRenderState, enemies, time, enemyHazards = null) {
     // Frost Aura ground ring
     if (skillRenderState && skillRenderState.frostAura) {
       const fa = skillRenderState.frostAura;
@@ -142,6 +142,81 @@ export class VfxRenderer {
           ctx.beginPath();
           ctx.moveTo(Math.cos(a) * (z.radius - 16), Math.sin(a) * (z.radius - 16));
           ctx.lineTo(Math.cos(a) * (z.radius + 6), Math.sin(a) * (z.radius + 6));
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+    }
+
+    // Mage Scorch Sigil burn zones
+    if (skillRenderState && skillRenderState.burnZones) {
+      for (let i = 0; i < skillRenderState.burnZones.length; i++) {
+        const bz = skillRenderState.burnZones[i];
+        const fade = Math.min(1, bz.life / 0.45);
+        const pulse = 0.92 + Math.sin(time * 10 + i) * 0.08;
+        ctx.save();
+        ctx.globalAlpha = fade;
+        ctx.translate(bz.x, bz.y);
+        ctx.fillStyle = 'rgba(232, 121, 249, 0.16)';
+        ctx.beginPath();
+        ctx.arc(0, 0, bz.radius, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.strokeStyle = 'rgba(251, 146, 60, 0.78)';
+        ctx.lineWidth = 2.4;
+        ctx.setLineDash([10, 6]);
+        ctx.beginPath();
+        ctx.arc(0, 0, bz.radius * pulse, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.setLineDash([]);
+        ctx.strokeStyle = 'rgba(240, 171, 252, 0.75)';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(0, 0, bz.radius * 0.56, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    // Telegraphed enemy hazards (Boss Meteor Rain & Charger End-Dash Nova)
+    if (enemyHazards && enemyHazards.length > 0) {
+      for (let i = 0; i < enemyHazards.length; i++) {
+        const h = enemyHazards[i];
+        const progress = Math.max(0, Math.min(1, 1 - h.delay / (h.maxDelay || 1)));
+        const isNova = h.kind === 'charger_nova';
+        ctx.save();
+        ctx.translate(h.x, h.y);
+        ctx.fillStyle = isNova
+          ? `rgba(251, 146, 60, ${0.14 + progress * 0.24})`
+          : `rgba(239, 68, 68, ${0.12 + progress * 0.24})`;
+        ctx.beginPath();
+        ctx.arc(0, 0, h.radius, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.strokeStyle = isNova
+          ? `rgba(253, 186, 116, ${0.55 + progress * 0.45})`
+          : `rgba(248, 113, 113, ${0.55 + progress * 0.45})`;
+        ctx.lineWidth = 2.8;
+        ctx.beginPath();
+        ctx.arc(0, 0, h.radius, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Expanding inner countdown fill showing exact detonation timing
+        ctx.fillStyle = isNova
+          ? `rgba(234, 88, 12, ${0.22 + progress * 0.3})`
+          : `rgba(220, 38, 38, ${0.2 + progress * 0.34})`;
+        ctx.beginPath();
+        ctx.arc(0, 0, Math.max(4, h.radius * progress), 0, Math.PI * 2);
+        ctx.fill();
+
+        if (!isNova) {
+          ctx.strokeStyle = 'rgba(254, 202, 202, 0.72)';
+          ctx.lineWidth = 1.6;
+          const cross = Math.min(14, h.radius * 0.28);
+          ctx.beginPath();
+          ctx.moveTo(-cross, 0); ctx.lineTo(cross, 0);
+          ctx.moveTo(0, -cross); ctx.lineTo(0, cross);
           ctx.stroke();
         }
         ctx.restore();
@@ -349,9 +424,39 @@ export class VfxRenderer {
           ctx.lineTo(fx.x, fx.y);
           ctx.stroke();
         }
-      } else if (fx.kind === 'lightning' && fx.points && fx.points.length > 1) {
-        ctx.strokeStyle = fx.color;
-        ctx.lineWidth = 5;
+      } else if (fx.kind === 'meteor_impact') {
+        const r = fx.radius * (0.35 + progress * 0.75);
+        ctx.fillStyle = 'rgba(239, 68, 68, 0.3)';
+        ctx.beginPath(); ctx.arc(fx.x, fx.y, r, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = '#fb923c';
+        ctx.lineWidth = 10 * alpha + 2;
+        ctx.beginPath(); ctx.arc(fx.x, fx.y, r, 0, Math.PI * 2); ctx.stroke();
+        ctx.strokeStyle = '#fef08a';
+        ctx.lineWidth = 4 * alpha;
+        ctx.beginPath();
+        ctx.moveTo(fx.x + 26 * alpha, fx.y - 110 * alpha);
+        ctx.lineTo(fx.x, fx.y);
+        ctx.stroke();
+      } else if (fx.kind === 'charger_nova_burst') {
+        const r = fx.radius * (0.4 + progress * 0.65);
+        ctx.fillStyle = 'rgba(251, 146, 60, 0.24)';
+        ctx.beginPath(); ctx.arc(fx.x, fx.y, r, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = '#fb923c';
+        ctx.lineWidth = 8 * alpha + 2;
+        ctx.beginPath(); ctx.arc(fx.x, fx.y, r, 0, Math.PI * 2); ctx.stroke();
+      } else if (fx.kind === 'boss_enrage_burst') {
+        const r = fx.radius * (0.2 + progress * 0.85);
+        ctx.fillStyle = 'rgba(220, 38, 38, 0.22)';
+        ctx.beginPath(); ctx.arc(fx.x, fx.y, r, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = '#ef4444';
+        ctx.lineWidth = 14 * alpha + 3;
+        ctx.beginPath(); ctx.arc(fx.x, fx.y, r, 0, Math.PI * 2); ctx.stroke();
+        ctx.strokeStyle = '#fca5a5';
+        ctx.lineWidth = 5 * alpha + 1;
+        ctx.beginPath(); ctx.arc(fx.x, fx.y, r * 0.68, 0, Math.PI * 2); ctx.stroke();
+      } else if ((fx.kind === 'lightning' || fx.kind === 'arc_lightning') && fx.points && fx.points.length > 1) {
+        ctx.strokeStyle = fx.kind === 'arc_lightning' ? '#38bdf8' : fx.color;
+        ctx.lineWidth = fx.kind === 'arc_lightning' ? 6 : 5;
         ctx.beginPath();
         ctx.moveTo(fx.points[0].x, fx.points[0].y);
         for (let p = 1; p < fx.points.length; p++) {
@@ -363,8 +468,8 @@ export class VfxRenderer {
           ctx.lineTo(cur.x, cur.y);
         }
         ctx.stroke();
-        ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = 2;
+        ctx.strokeStyle = fx.kind === 'arc_lightning' ? '#e0f2fe' : '#ffffff';
+        ctx.lineWidth = 2.2;
         ctx.stroke();
       } else if (fx.kind === 'muzzle') {
         ctx.fillStyle = fx.color;

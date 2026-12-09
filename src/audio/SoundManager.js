@@ -111,6 +111,23 @@ export class SoundManager {
         this._tone(140, 80, 0.35, 'sawtooth', 0.1, 0);
         this._tone(110, 55, 0.45, 'sawtooth', 0.11, 0.2);
         break;
+      case 'meteor':
+        this._tone(340, 52, 0.28, 'sawtooth', 0.095, 0);
+        this._tone(180, 45, 0.22, 'triangle', 0.075, 0.04);
+        break;
+      case 'summon':
+        this._tone(190, 390, 0.22, 'triangle', 0.075, 0);
+        this._tone(280, 520, 0.2, 'sine', 0.06, 0.08);
+        break;
+      case 'enrage':
+        this._tone(160, 62, 0.36, 'sawtooth', 0.11, 0);
+        this._tone(240, 92, 0.32, 'sawtooth', 0.09, 0.1);
+        this._tone(520, 220, 0.24, 'square', 0.06, 0.18);
+        break;
+      case 'upgrade':
+        this._tone(587, 880, 0.12, 'triangle', 0.08, 0);
+        this._tone(880, 1318, 0.2, 'sine', 0.085, 0.09);
+        break;
       case 'victory':
         this._tone(523, 523, 0.14, 'triangle', 0.09, 0);
         this._tone(659, 659, 0.14, 'triangle', 0.09, 0.12);

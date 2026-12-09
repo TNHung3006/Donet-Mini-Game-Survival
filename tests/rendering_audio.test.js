@@ -37,6 +37,10 @@ test('Renderer draws full scene with minimap and SoundManager plays/mutes safely
   vfx.emit({ kind: 'gravity_detonate', x: 1260, y: 1200, radius: 205, color: '#e879f9', life: 0.42 });
   vfx.emit({ kind: 'arrow_rain_pin', x: 1150, y: 1180, radius: 175, color: '#34d399', life: 0.28, isOpening: true });
   vfx.emit({ kind: 'whirlwind_fire', x: 1200, y: 1200, radius: 185, pulseIndex: 0, color: '#fb923c', life: 0.34 });
+  vfx.emit({ kind: 'meteor_impact', x: 1240, y: 1220, radius: 62, color: '#ef4444', life: 0.42 });
+  vfx.emit({ kind: 'charger_nova_burst', x: 1180, y: 1220, radius: 78, color: '#fb923c', life: 0.28 });
+  vfx.emit({ kind: 'arc_lightning', points: [{ x: 1200, y: 1200 }, { x: 1280, y: 1220 }], color: '#38bdf8', life: 0.22 });
+  vfx.emit({ kind: 'boss_enrage_burst', x: 1300, y: 1200, radius: 170, color: '#ef4444', life: 0.55 });
   assertEqual(vfx.maxEffects, 128, 'VfxRenderer bumped cap for layered skill effects');
 
   const canvas = document.createElement('canvas');
@@ -52,6 +56,7 @@ test('Renderer draws full scene with minimap and SoundManager plays/mutes safely
   const enemies = new ObjectPool(10, () => new Enemy(), (e) => e.clear());
   const e = enemies.acquire();
   e.reset('final_boss', 1300, 1200, 1, 1);
+  e.enraged = true;
   const rooted = enemies.acquire();
   rooted.reset('zombie', 1250, 1230, 1, 1);
   rooted.applyRoot(0.65);
@@ -59,6 +64,23 @@ test('Renderer draws full scene with minimap and SoundManager plays/mutes safely
   const projectiles = new ObjectPool(10, () => new Projectile(), (p) => p.clear());
   const hp = projectiles.acquire();
   hp.reset({ x: 1220, y: 1200, vx: 600, vy: 0, radius: 7, knockback: 220, owner: 'player', kind: 'heavy_bullet', color: '#38bdf8' });
+
+  const enemyHazards = [
+    { kind: 'meteor', x: 1240, y: 1220, radius: 62, delay: 0.4, maxDelay: 0.85, color: '#ef4444' },
+    { kind: 'charger_nova', x: 1180, y: 1220, radius: 78, delay: 0.08, maxDelay: 0.15, color: '#fb923c' }
+  ];
+
+  // Verify drawGroundLayer explicitly renders burnZones and enemyHazards
+  let hazardArcs = 0;
+  const probeCtx = {
+    save() {}, restore() {}, translate() {}, rotate() {}, setLineDash() {},
+    beginPath() {}, fill() {}, stroke() {}, moveTo() {}, lineTo() {},
+    arc() { hazardArcs++; }
+  };
+  vfx.drawGroundLayer(probeCtx, {
+    burnZones: [{ x: 1200, y: 1200, radius: 80, life: 1.5, maxLife: 2.0 }]
+  }, null, 1.0, enemyHazards);
+  assert(hazardArcs >= 4, `drawGroundLayer draws burnZones and enemyHazards (arcs=${hazardArcs})`);
 
   renderer.render({
     gameMap,
@@ -73,8 +95,10 @@ test('Renderer draws full scene with minimap and SoundManager plays/mutes safely
       orbs: [{ x: 1260, y: 1200, radius: 11, color: '#38bdf8' }],
       activeZones: [{ x: 1150, y: 1180, radius: 175, life: 1.2, maxLife: 1.8 }],
       gravityWells: [{ x: 1260, y: 1200, radius: 175, life: 1.5, maxLife: 2.4 }],
+      burnZones: [{ x: 1220, y: 1240, radius: 80, life: 1.4, maxLife: 2.0 }],
       frostAura: { x: 1200, y: 1200, radius: 150, level: 2 }
     },
+    enemyHazards,
     time: 1.5
   });
 
@@ -85,12 +109,31 @@ test('Renderer draws full scene with minimap and SoundManager plays/mutes safely
   baker.drawCharacterPreview(preview.getContext('2d'), 'mage', 0.8, 96, 96);
 
   const sound = new SoundManager();
+  let tonesStarted = 0;
+  sound.ctx = {
+    state: 'running',
+    currentTime: 0,
+    destination: {},
+    createOscillator: () => ({
+      type: 'sine',
+      frequency: { setValueAtTime() {}, exponentialRampToValueAtTime() {} },
+      connect() {},
+      start() { tonesStarted++; },
+      stop() {}
+    }),
+    createGain: () => ({
+      gain: { setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {} },
+      connect() {}
+    })
+  };
   assertEqual(sound.toggleMute(), true);
   sound.play('shoot');
-  sound.play('boss');
+  assertEqual(tonesStarted, 0, 'muted SoundManager produces no tones');
   assertEqual(sound.toggleMute(), false);
   sound.play('gem');
-  for (const sfx of ['shockwave', 'gravity_well', 'gravity_explode', 'arrow_rain', 'whirlwind']) {
+  for (const sfx of ['shockwave', 'gravity_well', 'gravity_explode', 'arrow_rain', 'whirlwind', 'meteor', 'summon', 'enrage', 'upgrade']) {
+    const before = tonesStarted;
     sound.play(sfx);
+    assert(tonesStarted > before, `SoundManager synthesizes tone(s) for '${sfx}'`);
   }
 });
