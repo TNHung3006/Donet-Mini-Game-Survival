@@ -1,5 +1,14 @@
-import { CHARACTER_LIST } from '../config/characters.js';
+import { CHARACTER_LIST, CHARACTERS } from '../config/characters.js';
 import { SECONDARY_SKILLS, MAX_SECONDARY_SLOTS } from '../config/skills.js';
+import { STAGES, getStageConfig } from '../config/stages.js';
+import {
+  META_STAT_MAX_LEVEL,
+  META_STAT_COSTS,
+  META_STAT_UPGRADES,
+  META_SKILL_MAX_LEVEL,
+  META_SKILL_COSTS,
+  HERO_META_SKILLS
+} from '../config/metaUpgrades.js';
 
 function formatTime(totalSeconds) {
   const s = Math.max(0, Math.ceil(totalSeconds));
@@ -14,6 +23,10 @@ export class UIManager {
     this.baker = spriteBaker;
     this.cb = callbacks;
     this.selectedClassId = 'gunner';
+    this.selectedStage = 1;
+    this._upgradeHeroId = 'gunner';
+    this._metaSnapshot = null;
+    this._lastEndSummary = null;
     this._previewCanvases = [];
     this._previewRaf = 0;
     this._cache = {};
@@ -22,7 +35,19 @@ export class UIManager {
     this.els = {
       charOverlay: doc.getElementById('screen-char-select'),
       charGrid: doc.getElementById('char-grid'),
+      lobbyCrystals: doc.getElementById('lobby-crystals'),
+      stageButtons: doc.getElementById('stage-buttons'),
+      stageInfoLine: doc.getElementById('stage-info-line'),
+      btnOpenUpgrade: doc.getElementById('btn-open-upgrade'),
       startBtn: doc.getElementById('btn-start-game'),
+      upgradeModal: doc.getElementById('screen-upgrade'),
+      upgradeHeroTitle: doc.getElementById('upgrade-hero-title'),
+      upgradeCrystals: doc.getElementById('upgrade-crystals'),
+      metaStatList: doc.getElementById('meta-stat-list'),
+      metaSkillList: doc.getElementById('meta-skill-list'),
+      btnResetUpgrades: doc.getElementById('btn-reset-upgrades'),
+      btnCloseUpgrade: doc.getElementById('btn-close-upgrade'),
+      btnCloseUpgradeFooter: doc.getElementById('btn-close-upgrade-footer'),
       hud: doc.getElementById('hud'),
       hpFill: doc.getElementById('hp-fill'),
       hpText: doc.getElementById('hp-text'),
@@ -43,6 +68,7 @@ export class UIManager {
       btnPause: doc.getElementById('btn-pause'),
       btnMute: doc.getElementById('btn-mute'),
       mapBanner: doc.getElementById('map-reveal-banner'),
+      mapBannerTag: doc.getElementById('map-reveal-tag'),
       mapBannerName: doc.getElementById('map-reveal-name'),
       mapBannerSub: doc.getElementById('map-reveal-sub'),
       bossNotice: doc.getElementById('boss-notice'),
@@ -56,8 +82,11 @@ export class UIManager {
       endModal: doc.getElementById('screen-end'),
       endTitle: doc.getElementById('end-title'),
       endSubtitle: doc.getElementById('end-subtitle'),
+      endRewardBanner: doc.getElementById('end-reward-banner'),
       endStats: doc.getElementById('end-stats'),
+      btnNextStage: doc.getElementById('btn-next-stage'),
       btnPlayAgain: doc.getElementById('btn-play-again'),
+      btnEndUpgrade: doc.getElementById('btn-end-upgrade'),
       btnBackSelect: doc.getElementById('btn-back-select')
     };
 
@@ -77,28 +106,31 @@ export class UIManager {
       card.dataset.classId = ch.id;
       card.style.setProperty('--accent', ch.primaryColor);
       card.innerHTML = `
+        <div class="char-stage-badge" data-role="stage-badge">Màn 1/7</div>
         <div class="char-key">${idx + 1}</div>
-        <canvas class="char-preview" width="96" height="96"></canvas>
+        <canvas class="char-preview" width="84" height="84"></canvas>
         <div class="char-name">${ch.name} <span>(${ch.subtitle})</span></div>
         <div class="char-role">${ch.role}</div>
         <p class="char-desc">${ch.description}</p>
         <div class="char-stats">
-          <span>HP: <b>${ch.maxHp}</b></span>
-          <span>Tốc: <b>${ch.speed}</b></span>
+          <span>HP: <b data-stat="hp">${ch.maxHp}</b></span>
+          <span>Tốc: <b data-stat="speed">${ch.speed}</b></span>
           <span>Giáp: <b>${Math.round(ch.armor * 100)}%</b></span>
         </div>
         <div class="char-skill-box">
-          <div class="char-skill-label">Chiêu Space (${ch.activeSkill.cooldown}s):</div>
+          <div class="char-skill-label">Space (<span data-stat="cd">${ch.activeSkill.cooldown}s</span>):</div>
           <div class="char-skill-name">${ch.activeSkill.name}</div>
         </div>
       `;
       card.addEventListener('click', () => {
         this.selectedClassId = ch.id;
         this._highlightSelectedCard();
+        if (this.cb.onSelectClass) this.cb.onSelectClass(ch.id);
       });
       card.addEventListener('dblclick', () => {
         this.selectedClassId = ch.id;
-        this.cb.onStart(this.selectedClassId);
+        if (this.cb.onSelectClass) this.cb.onSelectClass(ch.id);
+        this.cb.onStart(this.selectedClassId, this.selectedStage);
       });
       grid.appendChild(card);
       this._previewCanvases.push({
@@ -121,14 +153,250 @@ export class UIManager {
   }
 
   _bindButtons() {
-    this.els.startBtn.addEventListener('click', () => this.cb.onStart(this.selectedClassId));
+    this.els.startBtn.addEventListener('click', () => this.cb.onStart(this.selectedClassId, this.selectedStage));
+    if (this.els.btnOpenUpgrade) {
+      this.els.btnOpenUpgrade.addEventListener('click', () => this.openUpgradeModal(this.selectedClassId));
+    }
+    if (this.els.btnCloseUpgrade) {
+      this.els.btnCloseUpgrade.addEventListener('click', () => this.closeUpgradeModal());
+    }
+    if (this.els.btnCloseUpgradeFooter) {
+      this.els.btnCloseUpgradeFooter.addEventListener('click', () => this.closeUpgradeModal());
+    }
+    if (this.els.btnResetUpgrades) {
+      this.els.btnResetUpgrades.addEventListener('click', () => {
+        if (this.cb.onResetUpgrades) this.cb.onResetUpgrades(this._upgradeHeroId);
+      });
+    }
     this.els.btnPause.addEventListener('click', () => this.cb.onTogglePause());
     this.els.btnMute.addEventListener('click', () => this.cb.onToggleMute());
     this.els.btnResume.addEventListener('click', () => this.cb.onTogglePause());
-    this.els.btnRestartFromPause.addEventListener('click', () => this.cb.onStart(this.selectedClassId));
+    this.els.btnRestartFromPause.addEventListener('click', () => this.cb.onStart(this.selectedClassId, this.selectedStage));
     this.els.btnCharSelectFromPause.addEventListener('click', () => this.cb.onReturnToSelect());
-    this.els.btnPlayAgain.addEventListener('click', () => this.cb.onStart(this.selectedClassId));
+    if (this.els.btnNextStage) {
+      this.els.btnNextStage.addEventListener('click', () => {
+        const s = this._lastEndSummary;
+        const cls = s ? s.classId : this.selectedClassId;
+        const nextStage = s ? s.stage + 1 : this.selectedStage;
+        this.cb.onStart(cls, nextStage);
+      });
+    }
+    this.els.btnPlayAgain.addEventListener('click', () => {
+      const s = this._lastEndSummary;
+      const cls = s ? s.classId : this.selectedClassId;
+      const stage = s ? s.stage : this.selectedStage;
+      this.cb.onStart(cls, stage);
+    });
+    if (this.els.btnEndUpgrade) {
+      this.els.btnEndUpgrade.addEventListener('click', () => {
+        const cls = this._lastEndSummary ? this._lastEndSummary.classId : this.selectedClassId;
+        this.openUpgradeModal(cls);
+      });
+    }
     this.els.btnBackSelect.addEventListener('click', () => this.cb.onReturnToSelect());
+  }
+
+  openUpgradeModal(classId = this.selectedClassId) {
+    this._upgradeHeroId = classId || this.selectedClassId;
+    if (this.els.upgradeModal) {
+      this.els.upgradeModal.classList.remove('hidden');
+      this._renderUpgradeModal();
+    }
+  }
+
+  closeUpgradeModal() {
+    if (this.els.upgradeModal) {
+      this.els.upgradeModal.classList.add('hidden');
+    }
+  }
+
+  isUpgradeModalOpen() {
+    return Boolean(this.els.upgradeModal && !this.els.upgradeModal.classList.contains('hidden'));
+  }
+
+  syncMetaLobby(snapshot) {
+    if (!snapshot) return;
+    this._metaSnapshot = snapshot;
+    this.selectedClassId = snapshot.selectedClassId;
+    this.selectedStage = snapshot.selectedStage;
+    this._highlightSelectedCard();
+
+    if (this.els.lobbyCrystals) {
+      this.els.lobbyCrystals.textContent = snapshot.crystals.toLocaleString('vi-VN');
+    }
+
+    // Update each hero card's stage progress badge & meta-boosted stat preview
+    const cards = this.els.charGrid.querySelectorAll('.char-card');
+    cards.forEach((card) => {
+      const id = card.dataset.classId;
+      const baseCfg = CHARACTERS[id];
+      const info = snapshot.heroes[id];
+      if (!baseCfg || !info) return;
+      const badgeEl = card.querySelector('[data-role="stage-badge"]');
+      if (badgeEl) {
+        const cleared = info.state.clearedStages.length;
+        badgeEl.textContent = cleared >= 7 ? '✓ 7/7' : `Màn ${info.state.unlockedStage}/7`;
+        badgeEl.classList.toggle('cleared-all', cleared >= 7);
+      }
+      const hpEl = card.querySelector('[data-stat="hp"]');
+      const spdEl = card.querySelector('[data-stat="speed"]');
+      const cdEl = card.querySelector('[data-stat="cd"]');
+      if (hpEl) hpEl.textContent = String(baseCfg.maxHp + info.mods.maxHpBonus);
+      if (spdEl) spdEl.textContent = String(baseCfg.speed + info.mods.moveSpeedBonus);
+      if (cdEl) {
+        const effCd = Math.max(2.5, baseCfg.activeSkill.cooldown * info.mods.activeCdMult);
+        cdEl.textContent = `${effCd.toFixed(1)}s`;
+      }
+    });
+
+    // Render 7-stage picker for selected hero
+    const activeHero = snapshot.heroes[this.selectedClassId];
+    const activeCfg = CHARACTERS[this.selectedClassId];
+    if (this.els.stageButtons && activeHero) {
+      this.els.stageButtons.innerHTML = '';
+      STAGES.forEach((st) => {
+        const btn = this.doc.createElement('button');
+        btn.type = 'button';
+        const unlocked = st.stage <= activeHero.state.unlockedStage;
+        const cleared = activeHero.state.clearedStages.includes(st.stage);
+        btn.className = 'stage-btn';
+        if (st.stage === this.selectedStage) btn.classList.add('active');
+        if (cleared) btn.classList.add('cleared');
+        if (!unlocked) {
+          btn.classList.add('locked');
+          btn.disabled = true;
+        }
+        btn.textContent = !unlocked ? `🔒 ${st.stage}` : (cleared ? `✓ ${st.stage}` : `${st.stage}`);
+        btn.title = `Màn ${st.stage}: ${st.name}`;
+        btn.addEventListener('click', () => {
+          if (unlocked && this.cb.onSelectStage) {
+            this.cb.onSelectStage(st.stage);
+          }
+        });
+        this.els.stageButtons.appendChild(btn);
+      });
+    }
+
+    const stCfg = getStageConfig(this.selectedStage);
+    if (this.els.stageInfoLine && activeHero) {
+      const isCleared = activeHero.state.clearedStages.includes(stCfg.stage);
+      const rewardLabel = isCleared
+        ? `Thưởng lặp lại: ${stCfg.repeatReward} 💎`
+        : `Thưởng lần đầu: ${stCfg.firstClearReward} 💎`;
+      this.els.stageInfoLine.innerHTML = `<b>Màn ${stCfg.stage} — ${stCfg.name}:</b> ${stCfg.subtitle} <span class="stage-reward-tag">${rewardLabel}</span>`;
+    }
+
+    if (this.els.btnOpenUpgrade && activeCfg) {
+      this.els.btnOpenUpgrade.textContent = `⚙ Nâng cấp ${activeCfg.name}`;
+    }
+    if (this.els.startBtn) {
+      this.els.startBtn.textContent = `BẮT ĐẦU MÀN ${this.selectedStage}`;
+    }
+
+    if (this.isUpgradeModalOpen()) {
+      this._renderUpgradeModal();
+    }
+  }
+
+  _renderUpgradeModal() {
+    if (!this._metaSnapshot || !this.els.metaStatList || !this.els.metaSkillList) return;
+    const heroId = this._upgradeHeroId || this.selectedClassId;
+    const heroCfg = CHARACTERS[heroId] || CHARACTERS.gunner;
+    const heroInfo = this._metaSnapshot.heroes[heroId];
+    const crystals = this._metaSnapshot.crystals;
+    if (!heroInfo) return;
+
+    if (this.els.upgradeHeroTitle) {
+      this.els.upgradeHeroTitle.textContent = `XƯỞNG NÂNG CẤP — ${heroCfg.name.toUpperCase()}`;
+    }
+    if (this.els.upgradeCrystals) {
+      this.els.upgradeCrystals.textContent = crystals.toLocaleString('vi-VN');
+    }
+
+    // 5 Permanent Stats
+    this.els.metaStatList.innerHTML = '';
+    META_STAT_UPGRADES.forEach((stat) => {
+      const lv = heroInfo.state.stats[stat.id] || 0;
+      const maxed = lv >= META_STAT_MAX_LEVEL;
+      const cost = maxed ? null : META_STAT_COSTS[lv];
+      const canBuy = !maxed && crystals >= cost;
+
+      const row = this.doc.createElement('div');
+      row.className = 'meta-row';
+      row.innerHTML = `
+        <div class="meta-row-info">
+          <div class="meta-row-title">
+            <span class="meta-icon" style="color:${stat.color}">${stat.icon}</span>
+            <b>${stat.name}</b>
+            <span class="meta-lv-pill">Lv.${lv}/${META_STAT_MAX_LEVEL}</span>
+          </div>
+          <div class="meta-row-desc">${stat.desc}</div>
+        </div>
+        <button type="button" class="meta-buy-btn${maxed ? ' maxed' : ''}" ${canBuy ? '' : 'disabled'}>
+          ${maxed ? 'TỐI ĐA' : `${cost} 💎`}
+        </button>
+      `;
+      const btn = row.querySelector('button');
+      if (canBuy) {
+        btn.addEventListener('click', () => {
+          if (this.cb.onUpgradeStat) this.cb.onUpgradeStat(heroId, stat.id);
+        });
+      }
+      this.els.metaStatList.appendChild(row);
+    });
+
+    // 2 Unique Hero Skills (Passive + Space Evolution)
+    this.els.metaSkillList.innerHTML = '';
+    const heroSkills = HERO_META_SKILLS[heroId];
+    const slots = [
+      { key: 'passive', tag: 'NỘI TẠI MỚI', data: heroSkills.passive },
+      { key: 'evolution', tag: 'TIẾN HÓA SPACE', data: heroSkills.evolution }
+    ];
+    slots.forEach(({ key, tag, data }) => {
+      const lv = heroInfo.state.skills[key] || 0;
+      const maxed = lv >= META_SKILL_MAX_LEVEL;
+      const cost = maxed ? null : META_SKILL_COSTS[lv];
+      const canBuy = !maxed && crystals >= cost;
+      const curDesc = lv > 0 ? data.levels[lv - 1] : 'Chưa mở khóa.';
+      const nextDesc = !maxed ? data.levels[lv] : 'Đã đạt cấp tối đa!';
+
+      const card = this.doc.createElement('div');
+      card.className = 'meta-skill-card';
+      card.style.setProperty('--accent', data.color);
+      card.innerHTML = `
+        <div class="meta-skill-head">
+          <span class="meta-icon">${data.icon}</span>
+          <div class="meta-skill-titles">
+            <span class="meta-skill-tag">${tag}</span>
+            <b>${data.name}</b>
+          </div>
+          <span class="meta-lv-pill">Lv.${lv}/${META_SKILL_MAX_LEVEL}</span>
+        </div>
+        <div class="meta-skill-body">
+          <div class="meta-cur"><b>Hiện tại:</b> ${curDesc}</div>
+          ${maxed ? '' : `<div class="meta-next"><b>Cấp kế:</b> ${nextDesc}</div>`}
+        </div>
+        <button type="button" class="meta-buy-btn full-width${maxed ? ' maxed' : ''}" ${canBuy ? '' : 'disabled'}>
+          ${maxed ? 'ĐÃ TỐI ĐA' : (lv === 0 ? `Mở khóa (${cost} 💎)` : `Nâng Lv.${lv + 1} (${cost} 💎)`)}
+        </button>
+      `;
+      const btn = card.querySelector('button');
+      if (canBuy) {
+        btn.addEventListener('click', () => {
+          if (this.cb.onUpgradeSkill) this.cb.onUpgradeSkill(heroId, key);
+        });
+      }
+      this.els.metaSkillList.appendChild(card);
+    });
+
+    // Refund button
+    if (this.els.btnResetUpgrades) {
+      const spent = heroInfo.spentCrystals || 0;
+      this.els.btnResetUpgrades.disabled = spent <= 0;
+      this.els.btnResetUpgrades.textContent = spent > 0
+        ? `Hoàn 100% Tinh Thể (+${spent} 💎)`
+        : 'Hoàn 100% Tinh Thể (0 💎)';
+    }
   }
 
   _startPreviewLoop() {
@@ -137,7 +405,7 @@ export class UIManager {
       const sec = ts / 1000;
       for (let i = 0; i < this._previewCanvases.length; i++) {
         const p = this._previewCanvases[i];
-        this.baker.drawCharacterPreview(p.ctx, p.id, sec, 96, 96);
+        this.baker.drawCharacterPreview(p.ctx, p.id, sec, 84, 84);
       }
       this._previewRaf = requestAnimationFrame(renderPreviews);
     };
@@ -166,7 +434,12 @@ export class UIManager {
     }
   }
 
-  showMapReveal(mapCfg) {
+  showMapReveal(mapCfg, stageCfg = null) {
+    if (this.els.mapBannerTag) {
+      this.els.mapBannerTag.textContent = stageCfg
+        ? `MÀN ${stageCfg.stage} — ${stageCfg.name.toUpperCase()} • BẢN ĐỒ NGẪU NHIÊN`
+        : 'BẢN ĐỒ NGẪU NHIÊN';
+    }
     this.els.mapBannerName.textContent = mapCfg.name.toUpperCase();
     this.els.mapBannerSub.textContent = mapCfg.subtitle;
     this.els.mapBanner.style.setProperty('--map-accent', mapCfg.themeColor);
@@ -206,16 +479,45 @@ export class UIManager {
   }
 
   showEndSummary(summary) {
+    this._lastEndSummary = summary;
     this.els.endModal.dataset.outcome = summary.victory ? 'victory' : 'gameover';
-    this.els.endTitle.textContent = summary.victory ? 'CHIẾN THẮNG!' : 'THẤT BẠI!';
+    this.els.endTitle.textContent = summary.victory
+      ? `VƯỢT MÀN ${summary.stage} THÀNH CÔNG!`
+      : `THẤT BẠI Ở MÀN ${summary.stage}!`;
     this.els.endSubtitle.textContent = summary.victory
-      ? 'Bạn đã sống sót và chinh phục màn đêm!'
-      : 'Lũ quái vật đã áp đảo bạn. Thử lại với bản đồ ngẫu nhiên mới!';
+      ? (summary.stage >= 7
+          ? 'Bạn đã hạ gục Chúa Tể Trăng Đỏ Cuồng Nộ và hoàn tất cả 7 màn!'
+          : `Bạn đã tiêu diệt Boss Cuối của ${summary.stageName}!`)
+      : 'Lũ quái vật quá mạnh. Hãy nâng cấp nhân vật bằng Tinh Thể rồi quay lại!';
+
+    if (this.els.endRewardBanner) {
+      const bonusNote = summary.firstClearBonus > 0
+        ? ` <span class="reward-sub">(gồm +${summary.firstClearBonus} 💎 qua màn lần đầu)</span>`
+        : '';
+      const unlockNote = summary.unlockedNextStage
+        ? `<div class="unlock-pill">🎉 ĐÃ MỞ KHÓA MÀN ${summary.unlockedNextStage} CHO ${summary.className.toUpperCase()}!</div>`
+        : '';
+      this.els.endRewardBanner.innerHTML = `
+        <div class="reward-main">+${summary.crystalsEarned} 💎 Tinh Thể Trăng${bonusNote}</div>
+        <div class="reward-wallet">Tổng ví hiện tại: <b>${summary.totalCrystals.toLocaleString('vi-VN')} 💎</b></div>
+        ${unlockNote}
+      `;
+    }
+
+    if (this.els.btnNextStage) {
+      const showNext = Boolean(summary.canAdvanceStage);
+      this.els.btnNextStage.classList.toggle('hidden', !showNext);
+      if (showNext) {
+        this.els.btnNextStage.textContent = `Sang Màn ${summary.stage + 1}`;
+      }
+    }
+    this.els.btnPlayAgain.textContent = `Chơi lại Màn ${summary.stage}`;
+    this.els.btnPlayAgain.className = summary.canAdvanceStage ? 'secondary-btn' : 'primary-btn';
 
     this.els.endStats.innerHTML = `
-      <div class="stat-row"><span>Nhân vật</span><b>${summary.className}</b></div>
+      <div class="stat-row"><span>Nhân vật • Màn</span><b>${summary.className} • Màn ${summary.stage}/7</b></div>
       <div class="stat-row"><span>Bản đồ ngẫu nhiên</span><b>${summary.mapName}</b></div>
-      <div class="stat-row"><span>Thời gian sống sót</span><b>${formatTime(summary.timeSurvived)}</b></div>
+      <div class="stat-row"><span>Thời gian chiến đấu</span><b>${formatTime(summary.timeSurvived)}</b></div>
       <div class="stat-row"><span>Cấp độ đạt được</span><b>Lv.${summary.level}</b></div>
       <div class="stat-row"><span>Quái vật đã hạ</span><b>${summary.kills}</b></div>
       <div class="stat-row"><span>Tổng sát thương</span><b>${summary.damageDealt.toLocaleString('vi-VN')}</b></div>
@@ -241,10 +543,17 @@ export class UIManager {
 
     if (c.level !== d.level) { c.level = d.level; this.els.levelBadge.textContent = `LV.${d.level}`; }
     if (c.className !== d.className) { c.className = d.className; this.els.classLabel.textContent = d.className; }
-    if (c.mapName !== d.mapName) { c.mapName = d.mapName; this.els.mapLabel.textContent = `Bản đồ: ${d.mapName}`; }
+    const mapStr = `Màn ${d.stage || 1} • ${d.mapName}`;
+    if (c.mapStr !== mapStr) { c.mapStr = mapStr; this.els.mapLabel.textContent = mapStr; }
 
-    const timerStr = formatTime(d.remaining);
-    if (c.timerStr !== timerStr) { c.timerStr = timerStr; this.els.timerText.textContent = timerStr; }
+    const isOvertime = Boolean(d.isOvertime);
+    const timerStr = isOvertime ? 'HẠ BOSS!' : formatTime(d.remaining);
+    if (c.timerStr !== timerStr || c.isOvertime !== isOvertime) {
+      c.timerStr = timerStr;
+      c.isOvertime = isOvertime;
+      this.els.timerText.textContent = timerStr;
+      this.els.timerText.classList.toggle('overtime', isOvertime);
+    }
     if (c.kills !== d.kills) { c.kills = d.kills; this.els.killsText.textContent = `Hạ: ${d.kills}`; }
 
     if (c.activeName !== d.activeSkillName) {

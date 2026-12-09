@@ -2,6 +2,7 @@ import { ObjectPool } from './ObjectPool.js';
 import { SpatialGrid } from './SpatialGrid.js';
 import { InputManager } from './InputManager.js';
 import { WORLD_SIZE, pickRandomMapId } from '../config/maps.js';
+import { MAX_STAGE, getStageConfig } from '../config/stages.js';
 import { GameMap } from '../world/GameMap.js';
 import { Camera } from '../world/Camera.js';
 import { Player } from '../entities/Player.js';
@@ -13,6 +14,7 @@ import { CombatSystem } from '../systems/CombatSystem.js';
 import { SkillSystem } from '../systems/SkillSystem.js';
 import { WaveDirector } from '../systems/WaveDirector.js';
 import { PowerUpSystem } from '../systems/PowerUpSystem.js';
+import { MetaProgression } from '../systems/MetaProgression.js';
 import { SpriteBaker } from '../rendering/SpriteBaker.js';
 import { VfxRenderer } from '../rendering/VfxRenderer.js';
 import { Renderer } from '../rendering/Renderer.js';
@@ -20,13 +22,16 @@ import { Renderer } from '../rendering/Renderer.js';
 const BEST_RECORD_KEY = 'mini_survivors_best_v1';
 
 export class GameEngine {
-  constructor(canvas, uiManager, soundManager) {
+  constructor(canvas, uiManager, soundManager, metaStorage = null) {
     this.canvas = canvas;
     this.ui = uiManager;
     this.audio = soundManager;
+    this.meta = new MetaProgression(metaStorage);
 
     this.state = 'CharacterSelect';
     this.selectedClassId = 'gunner';
+    this.selectedStage = 1;
+    this.currentStageConfig = getStageConfig(1);
     this.lastMapId = null;
     this.mapRevealTimer = 0;
     this.time = 0;
@@ -72,9 +77,80 @@ export class GameEngine {
     // Prepare background preview scene
     this.gameMap = new GameMap('moonlit_forest', 101);
     this.gameMap.bakeChunks();
-    this.player = new Player('gunner', WORLD_SIZE * 0.5, WORLD_SIZE * 0.5);
+    this.player = new Player('gunner', WORLD_SIZE * 0.5, WORLD_SIZE * 0.5, this.meta.getHeroModifiers('gunner'));
     this.camera.snapTo(this.player.x, this.player.y);
+    this.selectedStage = this.meta.getHeroState(this.selectedClassId).unlockedStage;
+    this.currentStageConfig = getStageConfig(this.selectedStage);
     this._setState('CharacterSelect');
+    this._syncMetaLobby();
+  }
+
+  getMetaLobbySnapshot() {
+    const heroes = {};
+    for (const id of ['gunner', 'warrior', 'mage', 'crossbowman']) {
+      heroes[id] = {
+        state: this.meta.getHeroState(id),
+        mods: this.meta.getHeroModifiers(id),
+        spentCrystals: this.meta.getHeroSpentCrystals(id)
+      };
+    }
+    return {
+      crystals: this.meta.getCrystals(),
+      selectedClassId: this.selectedClassId,
+      selectedStage: this.selectedStage,
+      heroes
+    };
+  }
+
+  _syncMetaLobby() {
+    if (this.ui && this.ui.syncMetaLobby) {
+      this.ui.syncMetaLobby(this.getMetaLobbySnapshot());
+    }
+  }
+
+  selectClass(classId) {
+    this.selectedClassId = classId;
+    this.selectedStage = this.meta.getHeroState(classId).unlockedStage;
+    this.currentStageConfig = getStageConfig(this.selectedStage);
+    if (this.ui && this.ui.setSelectedClass) {
+      this.ui.setSelectedClass(classId);
+    }
+    this._syncMetaLobby();
+  }
+
+  selectStage(stageNum) {
+    const unlocked = this.meta.getHeroState(this.selectedClassId).unlockedStage;
+    const clamped = Math.max(1, Math.min(unlocked, Math.floor(Number(stageNum) || 1)));
+    this.selectedStage = clamped;
+    this.currentStageConfig = getStageConfig(clamped);
+    this._syncMetaLobby();
+  }
+
+  upgradeHeroStat(classId, statId) {
+    const ok = this.meta.upgradeStat(classId, statId);
+    if (ok) {
+      this.audio.play('upgrade');
+      this._syncMetaLobby();
+    }
+    return ok;
+  }
+
+  upgradeHeroSkill(classId, skillSlot) {
+    const ok = this.meta.upgradeSkill(classId, skillSlot);
+    if (ok) {
+      this.audio.play('upgrade');
+      this._syncMetaLobby();
+    }
+    return ok;
+  }
+
+  resetHeroUpgrades(classId) {
+    const refunded = this.meta.resetHeroUpgrades(classId);
+    if (refunded > 0) {
+      this.audio.play('gem');
+      this._syncMetaLobby();
+    }
+    return refunded;
   }
 
   resize(width, height, dpr = window.devicePixelRatio || 1) {
@@ -122,14 +198,23 @@ export class GameEngine {
     }
   }
 
-  startRun(classId = this.selectedClassId) {
+  startRun(classId = this.selectedClassId, stageNum = null) {
     this.audio.unlock();
     this.selectedClassId = classId;
+    const heroState = this.meta.getHeroState(classId);
+    const requestedStage = stageNum !== null && stageNum !== undefined ? stageNum : this.selectedStage;
+    const clampedStage = Math.max(1, Math.min(heroState.unlockedStage, Math.floor(Number(requestedStage) || 1)));
+    this.selectedStage = clampedStage;
+    this.currentStageConfig = getStageConfig(clampedStage);
+
+    if (this.ui && this.ui.closeUpgradeModal) {
+      this.ui.closeUpgradeModal();
+    }
     if (this.ui && this.ui.setSelectedClass) {
       this.ui.setSelectedClass(classId);
     }
 
-    // Reset all pools & transient VFX cleanly
+    // Reset all pools, zones, hazards & transient VFX cleanly
     this.enemies.clear();
     this.projectiles.clear();
     this.gems.clear();
@@ -137,6 +222,8 @@ export class GameEngine {
     this.damageTexts.clear();
     this.grid.clear();
     this.vfx.clear();
+    if (this.combat) this.combat.clearHazards();
+    if (this.skills) this.skills.reset();
     this.input.clearPressed();
 
     this.pendingLevelUps = 0;
@@ -149,7 +236,7 @@ export class GameEngine {
     this.gameMap = new GameMap(rolledMapId, (Date.now() ^ Math.floor(Math.random() * 1e9)) >>> 0);
     this.gameMap.bakeChunks();
 
-    this.player = new Player(classId, WORLD_SIZE * 0.5, WORLD_SIZE * 0.5);
+    this.player = new Player(classId, WORLD_SIZE * 0.5, WORLD_SIZE * 0.5, this.meta.getHeroModifiers(classId));
     this.camera.snapTo(this.player.x, this.player.y);
 
     const ctx = {
@@ -166,14 +253,25 @@ export class GameEngine {
       camera: this.camera,
       stats: this.stats,
       onLevelUpQueued: (count) => this._queueLevelUps(count),
+      onSpawnBurnZone: (x, y, passiveLv, baseDmg) => {
+        if (this.skills) this.skills.addBurnZone(x, y, passiveLv, baseDmg);
+      },
+      onBossSummon: (bx, by) => {
+        if (this.waveDirector) this.waveDirector.summonEscortMinions(bx, by);
+      },
+      onBossEnraged: (boss) => {
+        if (this.ui && this.ui.showBossNotice) {
+          this.ui.showBossNotice(`BOSS CUỒNG NỘ: ${boss.config.name.toUpperCase()}!`);
+        }
+      },
       onBossSpawned: (boss, isFinal) => {
         this.audio.play('boss');
         this.camera.addShake(isFinal ? 10 : 7, 0.32);
         if (this.ui && this.ui.showBossNotice) {
           this.ui.showBossNotice(
             isFinal
-              ? `CẢNH BÁO BOSS CUỐI: ${boss.config.name.toUpperCase()}!`
-              : `MINI-BOSS XUẤT HIỆN: ${boss.config.name.toUpperCase()}!`
+              ? `CẢNH BÁO BOSS CUỐI MÀN ${this.selectedStage}: ${boss.config.name.toUpperCase()}!`
+              : `MINI-BOSS MÀN ${this.selectedStage}: ${boss.config.name.toUpperCase()}!`
           );
         }
       }
@@ -181,12 +279,12 @@ export class GameEngine {
 
     this.combat = new CombatSystem(ctx);
     this.skills = new SkillSystem(ctx, this.combat);
-    this.waveDirector = new WaveDirector(ctx);
+    this.waveDirector = new WaveDirector(ctx, this.currentStageConfig);
 
     this.mapRevealTimer = 1.5;
     this._setState('MapReveal', this.gameMap.config);
     if (this.ui && this.ui.showMapReveal) {
-      this.ui.showMapReveal(this.gameMap.config);
+      this.ui.showMapReveal(this.gameMap.config, this.currentStageConfig);
     }
     this._syncHud();
   }
@@ -254,24 +352,42 @@ export class GameEngine {
     this.particles.clear();
     this.damageTexts.clear();
     this.vfx.clear();
+    if (this.combat) this.combat.clearHazards();
     if (this.skills) this.skills.reset();
+    if (this.ui && this.ui.closeUpgradeModal) this.ui.closeUpgradeModal();
     this._setState('CharacterSelect');
+    this._syncMetaLobby();
   }
 
   _finishRun(victory) {
     this.audio.play(victory ? 'victory' : 'gameover');
+    const elapsed = this.waveDirector.elapsed;
+    const reward = this.meta.recordRunOutcome({
+      classId: this.player.classId,
+      stage: this.selectedStage,
+      victory,
+      elapsed
+    });
     const summary = {
       victory,
       className: this.player.config.name,
       classId: this.player.classId,
+      stage: this.selectedStage,
+      stageName: this.currentStageConfig.name,
       mapName: this.gameMap.config.name,
-      timeSurvived: Math.round(this.waveDirector.elapsed),
+      timeSurvived: Math.round(elapsed),
       level: this.player.level,
       kills: this.stats.kills,
       damageDealt: Math.round(this.stats.damageDealt),
-      bestRecord: this._saveBestRecord(victory, Math.round(this.waveDirector.elapsed), this.stats.kills)
+      crystalsEarned: reward.crystalsEarned,
+      firstClearBonus: reward.firstClearBonus,
+      unlockedNextStage: reward.unlockedNextStage,
+      totalCrystals: reward.totalCrystals,
+      canAdvanceStage: victory && this.selectedStage < MAX_STAGE,
+      bestRecord: this._saveBestRecord(victory, Math.round(elapsed), this.stats.kills)
     };
     this._setState(victory ? 'Victory' : 'GameOver', summary);
+    this._syncMetaLobby();
     if (this.ui && this.ui.showEndSummary) {
       this.ui.showEndSummary(summary);
     }
@@ -307,10 +423,22 @@ export class GameEngine {
       else if (this.input.consumeKeyPress('Digit2')) this.selectUpgrade(1);
       else if (this.input.consumeKeyPress('Digit3')) this.selectUpgrade(2);
     } else if (this.state === 'CharacterSelect') {
-      if (this.input.consumeKeyPress('Digit1')) this.startRun('gunner');
-      else if (this.input.consumeKeyPress('Digit2')) this.startRun('warrior');
-      else if (this.input.consumeKeyPress('Digit3')) this.startRun('mage');
-      else if (this.input.consumeKeyPress('Digit4')) this.startRun('crossbowman');
+      const upgradeOpen = Boolean(this.ui && this.ui.isUpgradeModalOpen && this.ui.isUpgradeModalOpen());
+      if (upgradeOpen) {
+        if (this.input.consumeKeyPress('Escape')) {
+          this.ui.closeUpgradeModal();
+        }
+      } else {
+        if (this.input.consumeKeyPress('Digit1')) this.selectClass('gunner');
+        else if (this.input.consumeKeyPress('Digit2')) this.selectClass('warrior');
+        else if (this.input.consumeKeyPress('Digit3')) this.selectClass('mage');
+        else if (this.input.consumeKeyPress('Digit4')) this.selectClass('crossbowman');
+        else if (this.input.consumeKeyPress('Enter')) this.startRun(this.selectedClassId, this.selectedStage);
+      }
+    } else if ((this.state === 'Victory' || this.state === 'GameOver') && this.ui && this.ui.isUpgradeModalOpen && this.ui.isUpgradeModalOpen()) {
+      if (this.input.consumeKeyPress('Escape')) {
+        this.ui.closeUpgradeModal();
+      }
     }
   }
 
@@ -344,14 +472,19 @@ export class GameEngine {
       const nearest = this.grid.queryNearest(this.player.x, this.player.y, 540, (e) => e.active);
       this.player.triggerActiveSkill(this.gameMap, nearest, {
         spawnProjectile: (opts) => this.combat.spawnProjectile(opts),
-        onShockwave: (x, y, r, dmg, kb, slow, dur) =>
-          this.combat.triggerShockwave(x, y, r, dmg, kb, slow, dur),
-        onGravityWell: (x, y, skillCfg, baseDmg) =>
-          this.skills.addGravityWell(x, y, skillCfg, baseDmg),
-        onPinningVolley: (x, y, skillCfg, baseDmg) =>
-          this.skills.addPinningVolley(x, y, skillCfg, baseDmg),
-        onWhirlwindCharge: (skillCfg, baseDmg, meleeBonus) =>
-          this.skills.triggerWhirlwindCharge(skillCfg, baseDmg, meleeBonus)
+        onShockwave: (x, y, r, dmg, kb, slow, dur, evoLv = 0) => {
+          this.combat.triggerShockwave(x, y, r, dmg, kb, slow, dur);
+          if (evoLv > 0) {
+            const mult = [0, 0.65, 0.85, 1.1][evoLv] || 0.65;
+            this.skills.queueGunnerAftershock(x, y, r, dmg * mult, kb * 0.85, slow, dur, 0.28);
+          }
+        },
+        onGravityWell: (x, y, skillCfg, baseDmg, evoLv = 0) =>
+          this.skills.addGravityWell(x, y, skillCfg, baseDmg, evoLv),
+        onPinningVolley: (x, y, skillCfg, baseDmg, evoLv = 0) =>
+          this.skills.addPinningVolley(x, y, skillCfg, baseDmg, evoLv),
+        onWhirlwindCharge: (skillCfg, baseDmg, meleeBonus, evoLv = 0) =>
+          this.skills.triggerWhirlwindCharge(skillCfg, baseDmg, meleeBonus, evoLv)
       });
     }
 
@@ -390,6 +523,8 @@ export class GameEngine {
       nextLevelExp: this.player.nextLevelExp,
       level: this.player.level,
       remaining: this.waveDirector.remaining,
+      isOvertime: this.waveDirector.isOvertime,
+      stage: this.selectedStage,
       kills: this.stats.kills,
       className: this.player.config.name,
       mapName: this.gameMap ? this.gameMap.config.name : '',
@@ -398,7 +533,14 @@ export class GameEngine {
       activeMaxCooldown: this.player.activeMaxCooldown,
       secondarySkills: this.player.secondarySkills,
       muted: this.audio.muted,
-      boss: boss ? { name: boss.config.name, hp: boss.hp, maxHp: boss.maxHp } : null
+      boss: boss
+        ? {
+            name: boss.enraged ? `${boss.config.name} (CUỒNG NỘ)` : boss.config.name,
+            hp: boss.hp,
+            maxHp: boss.maxHp,
+            enraged: boss.enraged
+          }
+        : null
     });
   }
 
@@ -414,6 +556,7 @@ export class GameEngine {
       particles: this.particles,
       damageTexts: this.damageTexts,
       skillRenderState: this.skills ? this.skills.getRenderState() : null,
+      enemyHazards: this.combat ? this.combat.enemyHazards : null,
       time: this.time
     });
   }

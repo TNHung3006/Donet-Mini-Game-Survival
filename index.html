@@ -61,7 +61,7 @@
 
   <!-- Banner thông báo bản đồ ngẫu nhiên -->
   <div id="map-reveal-banner" class="map-reveal-banner hidden">
-    <div class="banner-tag">BẢN ĐỒ NGẪU NHIÊN</div>
+    <div id="map-reveal-tag" class="banner-tag">MÀN 1 • BẢN ĐỒ NGẪU NHIÊN</div>
     <h2 id="map-reveal-name">RỪNG TRĂNG TRÒN</h2>
     <p id="map-reveal-sub">Khu rừng đêm ẩm ướt phủ rêu và ánh đom đóm</p>
   </div>
@@ -69,23 +69,67 @@
   <!-- Thông báo Boss -->
   <div id="boss-notice" class="boss-notice hidden"></div>
 
-  <!-- Màn hình Chọn Nhân Vật -->
+  <!-- Màn hình Chọn Nhân Vật & 7 Màn Chơi -->
   <div id="screen-char-select" class="overlay">
     <div class="panel select-panel">
       <div class="hero-header">
-        <div class="badge-random">🎲 Bản đồ: Quay ngẫu nhiên 1 trong 3 địa hình mỗi trận</div>
+        <div class="header-badges">
+          <div class="badge-random">🎲 Random 1/3 bản đồ mỗi trận • Hạ Boss Cuối để qua màn</div>
+          <div class="crystal-wallet">💎 <b id="lobby-crystals">0</b> Tinh Thể Trăng</div>
+        </div>
         <h1>MINI-SURVIVORS</h1>
-        <p class="subtitle">Chọn chiến binh của bạn để bước vào đêm sinh tồn 3 phút</p>
+        <p class="subtitle">Chinh phục 7 màn chơi riêng cho từng nhân vật & nâng cấp vĩnh viễn sức mạnh</p>
       </div>
       <div id="char-grid" class="char-grid"></div>
+      <div class="stage-bar" id="stage-bar">
+        <div class="stage-bar-top">
+          <span class="stage-bar-label">Chọn màn chơi:</span>
+          <div id="stage-buttons" class="stage-buttons"></div>
+        </div>
+        <div id="stage-info-line" class="stage-info-line">Màn 1 — Đêm Trăng Khởi Đầu</div>
+      </div>
       <div class="select-footer">
         <div class="controls-hint">
-          <span><b>WASD / Mũi tên</b>: Di chuyển</span>
+          <span><b>1-4</b>: Chọn tướng</span>
+          <span><b>Enter</b>: Vào trận</span>
+          <span><b>WASD</b>: Di chuyển</span>
           <span><b>Space</b>: Chiêu chủ động</span>
-          <span><b>P / Esc</b>: Tạm dừng</span>
-          <span><b>M</b>: Âm thanh</span>
+          <span><b>P / M</b>: Dừng / Tiếng</span>
         </div>
-        <button id="btn-start-game" type="button" class="primary-btn">BẮT ĐẦU TRẬN ĐẤU</button>
+        <div class="footer-actions">
+          <button id="btn-open-upgrade" type="button" class="secondary-btn">⚙ Nâng cấp Xạ Thủ</button>
+          <button id="btn-start-game" type="button" class="primary-btn">BẮT ĐẦU MÀN 1</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal Nâng Cấp Cố Định Nhân Vật -->
+  <div id="screen-upgrade" class="overlay upgrade-overlay hidden">
+    <div class="panel workshop-panel">
+      <div class="workshop-header">
+        <div>
+          <h2 id="upgrade-hero-title">XƯỞNG NÂNG CẤP — XẠ THỦ</h2>
+          <p class="subtitle">Chỉ số & kỹ năng nâng cấp lưu vĩnh viễn riêng cho từng nhân vật</p>
+        </div>
+        <div class="workshop-header-right">
+          <div class="crystal-wallet">💎 <b id="upgrade-crystals">0</b></div>
+          <button id="btn-close-upgrade" type="button" class="ghost-btn compact-btn">✕</button>
+        </div>
+      </div>
+      <div class="workshop-columns">
+        <div class="workshop-col">
+          <h3 class="workshop-section-title">Chỉ số cố định (Lv.0 → 5)</h3>
+          <div id="meta-stat-list" class="meta-list"></div>
+        </div>
+        <div class="workshop-col">
+          <h3 class="workshop-section-title">Kỹ năng đặc trưng (Lv.0 → 3)</h3>
+          <div id="meta-skill-list" class="meta-list"></div>
+        </div>
+      </div>
+      <div class="workshop-footer">
+        <button id="btn-reset-upgrades" type="button" class="ghost-btn">Hoàn 100% Tinh Thể</button>
+        <button id="btn-close-upgrade-footer" type="button" class="primary-btn">Đóng</button>
       </div>
     </div>
   </div>
@@ -117,10 +161,13 @@
     <div class="panel end-panel">
       <h2 id="end-title">CHIẾN THẮNG!</h2>
       <p id="end-subtitle" class="subtitle"></p>
+      <div id="end-reward-banner" class="end-reward-banner"></div>
       <div id="end-stats" class="end-stats"></div>
       <div class="btn-row">
-        <button id="btn-play-again" type="button" class="primary-btn">Chơi lại (Map ngẫu nhiên)</button>
-        <button id="btn-back-select" type="button" class="secondary-btn">Chọn nhân vật khác</button>
+        <button id="btn-next-stage" type="button" class="primary-btn hidden">Sang Màn 2</button>
+        <button id="btn-play-again" type="button" class="primary-btn">Chơi lại Màn 1</button>
+        <button id="btn-end-upgrade" type="button" class="secondary-btn">⚙ Nâng cấp nhân vật</button>
+        <button id="btn-back-select" type="button" class="ghost-btn">Về sảnh</button>
       </div>
     </div>
   </div>

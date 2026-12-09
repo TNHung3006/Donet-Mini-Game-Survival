@@ -90,11 +90,18 @@ test('regression: stray keys do not leak across state transitions, Digit2 syncs 
   const engine = new GameEngine(canvas, ui, new SoundManager());
   engine.init();
 
-  // #2: Keyboard Digit2 in CharacterSelect syncs UI class
+  // #2: Keyboard Digit2 in CharacterSelect selects 'warrior', then Enter starts the run
   engine.input.onKeyDown('Digit2');
   engine.step(0.05);
+  engine.input.onKeyUp('Digit2');
+  assertEqual(engine.state, 'CharacterSelect', 'Digit2 selects hero without auto-starting');
+  assertEqual(engine.selectedClassId, 'warrior');
+  assertEqual(ui.syncedClass, 'warrior', 'UI selectedClassId synced on keyboard select');
+  engine.input.onKeyDown('Enter');
+  engine.step(0.05);
+  engine.input.onKeyUp('Enter');
+  assertEqual(engine.state, 'MapReveal', 'Enter starts the selected hero run');
   assertEqual(engine.player.classId, 'warrior');
-  assertEqual(ui.syncedClass, 'warrior', 'UI selectedClassId synced on keyboard start');
 
   // Advance into Playing
   for (let i = 0; i < 35; i++) engine.step(0.05);
@@ -123,14 +130,23 @@ test('regression: stray keys do not leak across state transitions, Digit2 syncs 
   engine.player.heal(25);
   assertEqual(engine.player.hp, 0, 'heal does not resurrect dead player');
 
-  // #3b: Victory at 180s takes precedence even if an enemy overlaps player on that frame
+  // #3b: Past 180s with Final Boss alive stays Playing (overtime); killing Final Boss wins without same-frame lethal override
+  engine.player.hp = 100;
+  engine.waveDirector.elapsed = 149.95;
+  engine.step(0.05);
+  assert(engine.waveDirector.finalBossRef && engine.waveDirector.finalBossRef.active, 'final boss spawned');
+  engine.waveDirector.elapsed = 181;
+  engine.step(0.05);
+  assertEqual(engine.state, 'Playing', 'overtime stays Playing while Final Boss is alive');
+  assertEqual(engine.waveDirector.isOvertime, true);
+
   engine.player.hp = 1;
   engine.player.invulnTimer = 0;
   const e = engine.enemies.acquire();
   e.reset('zombie', engine.player.x, engine.player.y, 1, 1);
-  engine.waveDirector.elapsed = 179.98;
+  engine.enemies.release(engine.waveDirector.finalBossRef);
   engine.step(0.05);
-  assertEqual(engine.state, 'Victory', 'reaching 180s wins immediately without same-frame lethal override');
+  assertEqual(engine.state, 'Victory', 'killing Final Boss wins immediately without same-frame lethal override');
   engine.destroy();
 });
 
@@ -167,5 +183,43 @@ test('all 4 reworked Space active skills run end-to-end via GameEngine and clear
   assertEqual(engine.skills.gravityWells.length, 0);
   assertEqual(engine.skills.arrowRainZones.length, 0);
   assertEqual(engine.skills.pendingWhirlwinds.length, 0);
+  engine.destroy();
+});
+
+test('7-stage progression & meta upgrades end-to-end: locked stage clamp, boss kill unlocks Stage 2, upgrade boosts Player HP, and restart clears hazards/burnZones', () => {
+  const storeMap = new Map();
+  const memStorage = { getItem: (k) => storeMap.get(k) ?? null, setItem: (k, v) => storeMap.set(k, v) };
+  const canvas = document.createElement('canvas');
+  canvas.width = 1000; canvas.height = 700;
+  const ui = makeStubUI();
+  const engine = new GameEngine(canvas, ui, new SoundManager(), memStorage);
+  engine.init();
+
+  // Attempting to launch locked Stage 5 clamps to Stage 1
+  engine.startRun('mage', 5);
+  assertEqual(engine.selectedStage, 1, 'locked stage clamped to 1');
+  for (let i = 0; i < 35; i++) engine.step(0.05);
+
+  // Spawn hazard & burn zone, then kill Final Boss during overtime (elapsed = 195s)
+  engine.combat.spawnEnemyHazard({ kind: 'meteor', x: 1000, y: 1000, radius: 60, delay: 0.8, damage: 20 });
+  engine.skills.addBurnZone(1100, 1100, 1, 40);
+  engine.waveDirector.elapsed = 149.95;
+  engine.step(0.05);
+  engine.waveDirector.elapsed = 195;
+  engine.step(0.05);
+  assertEqual(engine.state, 'Playing', 'overtime stays Playing while Final Boss is alive');
+  engine.enemies.release(engine.waveDirector.finalBossRef);
+  engine.step(0.05);
+  assertEqual(engine.state, 'Victory', 'killing Final Boss in overtime wins');
+  assertEqual(ui.lastSummary.crystalsEarned, 120);
+  assertEqual(ui.lastSummary.unlockedNextStage, 2);
+
+  // Spend 50 crystals on Mage maxHp Lv.1 (+18 HP) and start Stage 2
+  assertEqual(engine.upgradeHeroStat('mage', 'maxHp'), true);
+  engine.startRun('mage', 2);
+  assertEqual(engine.selectedStage, 2, 'Stage 2 unlocked and launched');
+  assertEqual(engine.player.maxHp, 115 + 18, 'meta maxHp applied to Player');
+  assertEqual(engine.combat.enemyHazards.length, 0, 'hazards cleared on restart');
+  assertEqual(engine.skills.burnZones.length, 0, 'burn zones cleared on restart');
   engine.destroy();
 });

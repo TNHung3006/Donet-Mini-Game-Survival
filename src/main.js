@@ -7,7 +7,12 @@ const sound = new SoundManager();
 
 let engine;
 const uiCallbacks = {
-  onStart: (classId) => engine.startRun(classId),
+  onStart: (classId, stageNum) => engine.startRun(classId, stageNum),
+  onSelectClass: (classId) => engine.selectClass(classId),
+  onSelectStage: (stageNum) => engine.selectStage(stageNum),
+  onUpgradeStat: (classId, statId) => engine.upgradeHeroStat(classId, statId),
+  onUpgradeSkill: (classId, skillSlot) => engine.upgradeHeroSkill(classId, skillSlot),
+  onResetUpgrades: (classId) => engine.resetHeroUpgrades(classId),
   onSelectUpgrade: (index) => engine.selectUpgrade(index),
   onTogglePause: () => engine.togglePause(),
   onToggleMute: () => {
